@@ -28,6 +28,7 @@ static class SelfTest
                 if(op=="replace"){var originalAudio=await Hashes(audio,"a:0");var outputAudio=await Hashes(dst,"a:0");Assert(originalAudio.SequenceEqual(outputAudio),"replacement audio packets unchanged");}
                 if(op=="trim"){Assert(probe.Duration>=1.9&&probe.Duration<2.3,"trim duration within packet boundary");Assert(hashes.SequenceEqual(sourceHash.Skip(60).Take(60)),"trim starts and ends at selected keyframes");}
             }
+            await CompatibilityTests.Run(dir,Assert);
             foreach(var f in new[]{"split_01.mp4","split_02.mp4"})if(File.Exists(Path.Combine(dir,f)))File.Delete(Path.Combine(dir,f));
             var split=await MediaTools.Split(src,Path.Combine(dir,"split.mp4"),3,CancellationToken.None);Assert(split.Length==2,"split produces two files");
             var splitHashes=new List<string>();foreach(var f in split){splitHashes.AddRange(await Hashes(f));await MediaTools.Run("ffmpeg",new[]{"-v","error","-i",f,"-f","null","-"});}Assert(sourceHash.SequenceEqual(splitHashes),"split preserves every video packet and decodes independently");var firstPart=await Hashes(split[0]);Assert(firstPart.SequenceEqual(sourceHash.Take(90)),"split occurs at requested 3-second keyframe");
@@ -95,7 +96,7 @@ public sealed partial class PlayerForm
     async Task RunUiSmoke()
     {
         var arg=Array.IndexOf(initialArgs,"--ui-smoke");var resultDir=initialArgs[arg+1];Directory.CreateDirectory(resultDir);var checks=new List<string>();
-        void Check(bool b,string s){if(!b)throw new Exception(s);checks.Add("PASS "+s);}
+        void Check(bool b,string s){if(!b)throw new Exception(s);checks.Add("PASS "+s);File.AppendAllText(Path.Combine(resultDir,"ui-progress.txt"),"PASS "+s+"\n");}
         try {
             await Task.Delay(1200);Check(player!=null,"native player initialized");
             Check(startupDefaults.Visible&&startupDefaults.Text=="기본 앱 설정","startup default app button visible");
@@ -203,6 +204,7 @@ public sealed partial class PlayerForm
             var group=RelatedFiles.Find(Path.Combine(numbered,"test_2.mp4"));Check(group.Select(Path.GetFileName).SequenceEqual(new[]{"test_1.mp4","test_2.mp4","test_10.mp4"}),"related playlist uses exact prefix and numeric ordering, excludes other files");
             AddFiles(new[]{Path.Combine(numbered,"test_2.mp4")},true);await Task.Delay(1600);Check(playlist.Contains(group[0])&&playlist.Contains(group[2]),"playing numbered file adds siblings automatically");
             OnKey(this,new KeyEventArgs(Keys.PageUp));await Task.Delay(600);Check(current==group[0],"Page Up opens previous playlist file");OnKey(this,new KeyEventArgs(Keys.PageDown));await Task.Delay(600);Check(current==group[1],"Page Down opens next playlist file");
+            await RunPlaylistPolicySmoke(resultDir,Check);
             await File.WriteAllLinesAsync(Path.Combine(resultDir,"ui-results.txt"),checks.Append("ALL PASSED"));
         }catch(Exception ex){checks.Add("FAIL "+ex);await File.WriteAllLinesAsync(Path.Combine(resultDir,"ui-results.txt"),checks);}
         Close();

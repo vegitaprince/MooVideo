@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 namespace MooVideo;
 public record MediaInfo(double Duration,string Codec,int Width,int Height,double Fps,JsonElement Streams);
-public static class MediaTools
+public static partial class MediaTools
 {
     public static readonly HashSet<string> Extensions=new(StringComparer.OrdinalIgnoreCase) { ".mp4",".mov",".mkv",".avi",".webm",".m4v",".mpg",".mpeg",".mts",".m2ts",".ts",".wmv",".flv",".vob",".mxf",".ogv",".mp3",".wav",".flac",".aac",".m4a",".ogg",".opus",".aiff" };
     public static string Bin(string name) => Path.Combine(AppContext.BaseDirectory,"tools",name+".exe");
@@ -45,13 +45,14 @@ public static class MediaTools
         a.AddRange(new[]{"-i",input});
         if(operation is "replace" or "append") { if(string.IsNullOrWhiteSpace(audio)) throw new ArgumentException("오디오 파일을 선택하세요."); a.AddRange(new[]{"-i",audio}); }
         a.AddRange(new[]{"-map","0"});
-        if(operation=="remove" || operation=="replace") a.AddRange(new[]{"-map","-0:a?"});
-        if(operation is "replace" or "append") a.AddRange(new[]{"-map","1:a:0"});
+        if(operation is "remove" or "replace" or "append") a.AddRange(new[]{"-map","-0:a?"});
+        if(operation is "replace" or "append") { a.AddRange(new[]{"-map","1:a:0"}); if(operation=="append") a.AddRange(new[]{"-map","0:a?"}); }
         a.AddRange(new[]{"-map_metadata","0","-map_chapters","0","-c","copy"});
         if(operation=="trim") { if(end<=start) throw new ArgumentException("끝 지점은 시작 지점보다 뒤여야 합니다."); a.AddRange(new[]{"-t",N(end-start),"-avoid_negative_ts","make_zero"}); }
+        if(operation is "replace" or "append") a.AddRange(new[]{"-disposition:a","-default","-disposition:a:0","+default"});
         return a;
     }
-    public static async Task Export(string input,string output,string operation,double start,double end,string? audio,CancellationToken ct,Action<double>? progress=null)
+    public static async Task Export(string input,string output,string operation,double start,double end,string? audio,CancellationToken ct,Action<double>? progress=null,bool compatibleAudio=true)
     {
         if(Path.GetFullPath(input).Equals(Path.GetFullPath(output),StringComparison.OrdinalIgnoreCase)||File.Exists(output)) throw new IOException("원본 또는 기존 파일을 덮어쓰지 않습니다. 새로운 파일 이름을 선택하세요.");
         var temp=Path.Combine(Path.GetDirectoryName(output)!,"."+Guid.NewGuid().ToString("N")+Path.GetExtension(output));
@@ -67,7 +68,17 @@ public static class MediaTools
                     if(!File.Exists(segment))throw new IOException("선택한 구간을 찾을 수 없습니다.");
                     File.Move(segment,temp,false);
                 } finally { if(Directory.Exists(staging))Directory.Delete(staging,true); }
-            }else {var a=CopyArgs(input,operation,start,end,audio);a.Add(temp);await Run("ffmpeg",a,ct,progress);}
+            }else {
+                var a=CopyArgs(input,operation,start,end,audio);
+                if(operation is "replace" or "append") {
+                    var source=await Probe(audio!,ct);var stream=source.Streams.EnumerateArray().FirstOrDefault(s=>s.GetProperty("codec_type").GetString()=="audio");
+                    if(stream.ValueKind!=JsonValueKind.Object)throw new ArgumentException("선택한 파일에 오디오 트랙이 없습니다.");
+                    if(compatibleAudio)a.AddRange(CompatibleAudioArgs(output,stream));
+                    a.AddRange(new[]{"-metadata:s:a:0","title="+Path.GetFileNameWithoutExtension(audio)});
+                    if(new[]{".mp4",".m4v",".mov"}.Contains(Path.GetExtension(output),StringComparer.OrdinalIgnoreCase))a.AddRange(new[]{"-movflags","+faststart"});
+                }
+                a.Add(temp);await Run("ffmpeg",a,ct,progress);
+            }
             ct.ThrowIfCancellationRequested();File.Move(temp,output,false);
         }
         finally { if(File.Exists(temp)) File.Delete(temp); }

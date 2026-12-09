@@ -4,6 +4,9 @@ namespace MooVideo;
 static class Theme
 {
     public static readonly Color Bg=Color.FromArgb(8,10,12), Panel=Color.FromArgb(17,20,23), Field=Color.FromArgb(29,34,38), Line=Color.FromArgb(48,56,62), Hover=Color.FromArgb(62,72,79), Text=Color.FromArgb(244,247,249), Muted=Color.FromArgb(168,179,187), Accent=Color.FromArgb(240,244,246), AccentInk=Color.FromArgb(219,227,232);
+    static readonly Lazy<string> iconFontName=new(()=>{using var installed=new System.Drawing.Text.InstalledFontCollection();return ResolveIconFont(installed.Families.Select(f=>f.Name));});
+    internal static string ResolveIconFont(IEnumerable<string> installed) {var names=new HashSet<string>(installed,StringComparer.OrdinalIgnoreCase);return new[]{"Segoe Fluent Icons","Segoe MDL2 Assets","Segoe UI Symbol"}.FirstOrDefault(names.Contains)??FontFamily.GenericSansSerif.Name;}
+    internal static string IconFontName=>iconFontName.Value;
     public static Font Font(float size=10,FontStyle style=FontStyle.Regular)=>new("Segoe UI",size,style);
     public static Label Label(string text,float size=10,Color? color=null) => new(){Text=text,ForeColor=color??Text,Font=Font(size),AutoSize=false,BackColor=Color.Transparent,TextAlign=ContentAlignment.MiddleLeft};
     public static TextBox Input(string text="")=>new(){Text=text,BackColor=Field,ForeColor=Text,BorderStyle=BorderStyle.FixedSingle,Font=Font(10)};
@@ -26,7 +29,7 @@ sealed class ToolButton:Control
         using var bg=new SolidBrush(Primary?(hover?Theme.Hover:Theme.Line):Selected?Theme.Field:hover?Theme.Hover:BackColor);
         g.FillRoundedRectangle(bg,new Rectangle(1,1,Width-2,Height-2),new Size(8,8));
         var c=!Enabled?Theme.Muted:Theme.Text;
-        using var font=new Font("Segoe Fluent Icons",14); using var text=Theme.Font(9);
+        using var font=new Font(Theme.IconFontName,14); using var text=Theme.Font(9);
         if(DrawContent!=null)DrawContent(g,ClientRectangle);
         else Theme.DrawText(g,Glyph.Length>0?Glyph:Text,Glyph.Length>0?font:text,c,ClientRectangle,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|(Glyph.Length>0?TextFormatFlags.NoPadding:TextFormatFlags.EndEllipsis));
         if(Focused) {using var p=new Pen(Theme.Accent,2);g.DrawRectangle(p,3,3,Width-7,Height-7);}

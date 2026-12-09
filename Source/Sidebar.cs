@@ -5,7 +5,7 @@ public sealed partial class PlayerForm
 {
     Control? sideContent;FlowLayoutPanel? tiles;NativeExplorer? nativeFiles;TextBox? searchBox,pathBox;Label? libraryCount; TrackBar? thumbSlider;
     CancellationTokenSource? libraryToken,keyToken,exportToken,populateToken;bool exportBusy;string filter="";int libraryPage;
-    List<double> keyframes=new();string keyFile="";ComboBox? operation;TimeField? inBox,outBox;Label? keyLabel,jobLabel;ToolButton? exportButton;string? audioFile;Label? audioLabel;ProgressBar? progressBar;
+    List<double> keyframes=new();string keyFile="";ComboBox? operation;TimeField? inBox,outBox;Label? keyLabel,jobLabel;ToolButton? exportButton;string? audioFile;Label? audioLabel;CheckBox? compatibleAudioBox;Label? exportHint;ProgressBar? progressBar;
     void ToggleSide(string mode)
     {
         if(exportBusy){status.Text="진행 중인 편집 작업을 완료하거나 취소하세요.";return;}
@@ -46,7 +46,8 @@ public sealed partial class PlayerForm
             var treeButton=Button("\uE70D","폴더 트리 열기",ShowFolderTree);treeButton.SetBounds(282,91,36,34);side.Controls.Add(treeButton);
         }else{
             var more=Button("\uE712","재생목록 저장 / 불러오기 / 비우기",ShowPlaylistMenu);more.SetBounds(58,90,34,32);side.Controls.Add(more);
-            var hint=Theme.Label("더블클릭으로 재생",9,Theme.Muted);hint.SetBounds(104,90,214,32);side.Controls.Add(hint);
+            var policy=CreatePlaylistScopeButton();policy.SetBounds(104,90,34,32);side.Controls.Add(policy);
+            var hint=Theme.Label(prefs.PlaylistScope==FolderPlaylist.Similar?"비슷한 이름 · 자동":"폴더 전체 · 자동",9,Theme.Muted);hint.SetBounds(146,90,172,32);side.Controls.Add(hint);
         }
         if(mode=="playlist"){
             searchBox=Theme.Input(filter);searchBox.PlaceholderText="이름으로 검색";searchBox.SetBounds(20,136,300,28);side.Controls.Add(searchBox);
@@ -89,10 +90,10 @@ public sealed partial class PlayerForm
             target.SuspendLayout();
             try{foreach(var path in page){bool dir=Directory.Exists(path);var tile=new Panel{BackColor=path==current?Theme.Field:Theme.Panel,Margin=new Padding(4),Tag=path,Cursor=Cursors.Hand};
                 var pic=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom,BackColor=Theme.Field,Tag="thumb"};tile.Controls.Add(pic);pic.Disposed+=(_,_)=>pic.Image?.Dispose();
-                pic.Paint+=(_,e)=>{if(pic.Image!=null)return;using var icon=new Font("Segoe Fluent Icons",22);Theme.DrawText(e.Graphics,dir?"\uE8B7":"\uE714",icon,Theme.Muted,pic.ClientRectangle,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);};
+                pic.Paint+=(_,e)=>{if(pic.Image!=null)return;using var icon=new Font(Theme.IconFontName,22);Theme.DrawText(e.Graphics,dir?"\uE8B7":"\uE714",icon,Theme.Muted,pic.ClientRectangle,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);};
                 var name=Theme.Label((dir?"▸ ":"")+Path.GetFileName(path),9,path==current?Theme.AccentInk:Theme.Text);name.Tag="name";name.AutoEllipsis=true;tile.Controls.Add(name);tips.SetToolTip(name,path);
                 var detail=Theme.Label(dir?"폴더":Path.GetExtension(path).TrimStart('.').ToUpperInvariant(),8,Theme.Muted);detail.Tag="detail";tile.Controls.Add(detail);
-                foreach(var c in new Control[]{tile,pic,name,detail}){c.DoubleClick+=(_,_)=>{if(dir){prefs.Folder=path;libraryPage=0;BuildLibrary();}else AddFiles(new[]{path},true);};c.MouseUp+=(_,e)=>{if(e.Button==MouseButtons.Right)TileMenu(path,dir);};}
+                foreach(var c in new Control[]{tile,pic,name,detail}){c.DoubleClick+=(_,_)=>{if(dir){prefs.Folder=path;libraryPage=0;BuildLibrary();}else {if(sideMode=="playlist")PlayFile(path,false);else AddFiles(new[]{path},true);}};c.MouseUp+=(_,e)=>{if(e.Button==MouseButtons.Right)TileMenu(path,dir);};}
                 target.Controls.Add(tile);
             }
             if(entries.Count>100){var pager=new FlowLayoutPanel{Width=290,Height=40};if(libraryPage>0)pager.Controls.Add(Button("\uE76B","이전 페이지",()=>{libraryPage--;PopulateLibrary(libraryToken!.Token);}));var pg=Theme.Label($"{libraryPage+1} / {(entries.Count+99)/100}",9);pg.Size=new(130,34);pager.Controls.Add(pg);if((libraryPage+1)*100<entries.Count)pager.Controls.Add(Button("\uE76C","다음 페이지",()=>{libraryPage++;PopulateLibrary(libraryToken!.Token);}));target.Controls.Add(pager);}}
@@ -110,7 +111,7 @@ public sealed partial class PlayerForm
     }
     void TileMenu(string path,bool directory)
     {
-        var m=Menu();m.Items.Add(directory?"폴더 열기":"지금 재생",null,(_,_)=>{if(directory){prefs.Folder=path;BuildLibrary();}else AddFiles(new[]{path},true);});m.Items.Add("재생목록에 추가",null,(_,_)=>AddFiles(new[]{path},false));
+        var m=Menu();m.Items.Add(directory?"폴더 열기":"지금 재생",null,(_,_)=>{if(directory){prefs.Folder=path;BuildLibrary();}else {if(sideMode=="playlist")PlayFile(path,false);else AddFiles(new[]{path},true);}});m.Items.Add("재생목록에 추가",null,(_,_)=>AddFiles(new[]{path},false));
         if(sideMode=="playlist"){
             m.Items.Add("목록에서 제거",null,(_,_)=>{playlist.Remove(path);index=current==null?-1:playlist.IndexOf(current);BuildLibrary();});
             foreach(var delta in new[]{-1,1}){var d=delta;m.Items.Add(d<0?"위로 이동":"아래로 이동",null,(_,_)=>{var i=playlist.IndexOf(path);var j=i+d;if(i>=0&&j>=0&&j<playlist.Count){(playlist[i],playlist[j])=(playlist[j],playlist[i]);index=current==null?-1:playlist.IndexOf(current);BuildLibrary();}});}
@@ -120,13 +121,13 @@ public sealed partial class PlayerForm
     {
         var m=Menu();m.Items.Add("재생목록 저장 (.m3u8)",null,(_,_)=>{using var d=new SaveFileDialog{Filter="재생목록|*.m3u8",FileName="MooVideo.m3u8"};if(d.ShowDialog(this)==DialogResult.OK)Safe(()=>File.WriteAllLines(d.FileName,new[]{"#EXTM3U"}.Concat(playlist),new UTF8Encoding(false)));});
         m.Items.Add("재생목록 불러오기",null,(_,_)=>{using var d=new OpenFileDialog{Filter="재생목록|*.m3u;*.m3u8"};if(d.ShowDialog(this)==DialogResult.OK)Safe(()=>AddFiles(File.ReadAllLines(d.FileName).Where(l=>!string.IsNullOrWhiteSpace(l)&&!l.StartsWith('#')).Select(l=>Path.IsPathRooted(l)?l:Path.Combine(Path.GetDirectoryName(d.FileName)!,l)),false));});
-        m.Items.Add("목록 비우기",null,(_,_)=>{playlist.Clear();index=-1;BuildLibrary();});m.Show(Cursor.Position);
+        m.Items.Add("목록 비우기",null,(_,_)=>{CancelPlaylistRefresh();playlist.Clear();index=-1;BuildLibrary();});m.Show(Cursor.Position);
     }
     void BuildInfo()
     {
         ClearSide("영상 정보","INSPECT");var text=new StringBuilder();
         if(current!=null){text.AppendLine(Path.GetFileName(current)).AppendLine();if(info!=null){text.AppendLine($"{info.Width} × {info.Height}  ·  {info.Fps:0.###} fps").AppendLine($"{Clock(info.Duration)}  ·  {info.Codec.ToUpperInvariant()}").AppendLine();foreach(var s in info.Streams.EnumerateArray()){string Get(string n)=>s.TryGetProperty(n,out var p)?p.ToString():"";text.AppendLine($"#{Get("index")}  {Get("codec_type")}  {Get("codec_name")}").AppendLine($"{Get("sample_rate")} {Get("channel_layout")}");}}text.AppendLine(current).AppendLine();}
-        text.AppendLine("재생 / 탐색").AppendLine("Space / 영상 더블클릭    재생 · 일시정지").AppendLine("← / →    5초 (Shift: 10초)").AppendLine(", / .    이전 · 다음 프레임").AppendLine("Ctrl + ← / → 또는 PgUp / PgDn    이전 · 다음 영상").AppendLine("D    일시정지 그림 도구").AppendLine("↑ / ↓    음량 5% (Shift: 10%)").AppendLine("M    음소거").AppendLine("F11 / 휠 클릭    전체화면").AppendLine("Ctrl + 0    원본 크기로 창 조절").AppendLine("S    현재 프레임 PNG 저장").AppendLine("Ctrl + C    현재 프레임과 그림을 클립보드에 복사").AppendLine("[ / ]    편집 시작 · 끝 지정").AppendLine().AppendLine("휠 제어").AppendLine("화면 왼쪽 절반: 볼륨").AppendLine("화면 오른쪽 절반: 휠 위로 이전, 아래로 다음 프레임").AppendLine("빠르게 스크롤: 가속 탐색 (최대 16×)").AppendLine("멈춘 뒤: 이전 재생·정지 상태로 복귀").AppendLine().AppendLine("전체화면에서 마우스를 움직이면 조작부 표시").AppendLine().AppendLine("드래그 앤 드롭").AppendLine("화면 위 1/3: 목록에 추가").AppendLine("화면 중·하단: 즉시 재생").AppendLine().AppendLine("MooVideo 0.6.4").AppendLine(player?.Get("mpv-version")).AppendLine("FFmpeg · libmpv").AppendLine("H.264 / HEVC / AV1 / VP9 / ProRes").AppendLine("DNxHD / HAP / HAP Q / NotchLC").AppendLine().AppendLine("재생 엔진에 포함된 디코더를 사용합니다.").AppendLine("HAP·NotchLC의 실시간 성능은 해상도와").AppendLine("장치 성능에 따라 달라집니다.");
+        text.AppendLine("재생 / 탐색").AppendLine("Space / 영상 더블클릭    재생 · 일시정지").AppendLine("← / →    5초 (Shift: 10초)").AppendLine(", / .    이전 · 다음 프레임").AppendLine("Ctrl + ← / → 또는 PgUp / PgDn    이전 · 다음 영상").AppendLine("D    일시정지 그림 도구").AppendLine("↑ / ↓    음량 5% (Shift: 10%)").AppendLine("M    음소거").AppendLine("F11 / 휠 클릭    전체화면").AppendLine("Ctrl + 0    원본 크기로 창 조절").AppendLine("S    현재 프레임 PNG 저장").AppendLine("Ctrl + C    현재 프레임과 그림을 클립보드에 복사").AppendLine("[ / ]    편집 시작 · 끝 지정").AppendLine().AppendLine("휠 제어").AppendLine("화면 왼쪽 절반: 볼륨").AppendLine("화면 오른쪽 절반: 휠 위로 이전, 아래로 다음 프레임").AppendLine("빠르게 스크롤: 가속 탐색 (최대 16×)").AppendLine("멈춘 뒤: 이전 재생·정지 상태로 복귀").AppendLine().AppendLine("전체화면에서 마우스를 움직이면 조작부 표시").AppendLine().AppendLine("드래그 앤 드롭").AppendLine("화면 위 1/3: 목록에 추가").AppendLine("화면 중·하단: 즉시 재생").AppendLine().AppendLine("MooVideo 0.7.0").AppendLine(player?.Get("mpv-version")).AppendLine("FFmpeg · libmpv").AppendLine("H.264 / HEVC / AV1 / VP9 / ProRes").AppendLine("DNxHD / HAP / HAP Q / NotchLC").AppendLine().AppendLine("재생 엔진에 포함된 디코더를 사용합니다.").AppendLine("HAP·NotchLC의 실시간 성능은 해상도와").AppendLine("장치 성능에 따라 달라집니다.");
         var defaults=Button("","영상 기본 앱 설정",WindowsIntegration.OpenDefaultApps,true);defaults.SetBounds(20,94,300,36);side.Controls.Add(defaults);
         var check=Button("","업데이트 확인",()=>_=CheckForUpdates(true));check.SetBounds(20,136,300,36);side.Controls.Add(check);
         var box=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BorderStyle=BorderStyle.None,BackColor=Theme.Panel,ForeColor=Theme.Text,Font=Theme.Font(10),Text=text.ToString(),Dock=DockStyle.Fill};
@@ -134,9 +135,9 @@ public sealed partial class PlayerForm
     }
     void BuildEditor()
     {
-        if(exportBusy)return;ClearSide("무손실 편집","STREAM COPY");
+        if(exportBusy)return;ClearSide("영상 편집","VIDEO COPY");
         sideContent=new Panel{Top=96,AutoScroll=true};side.Controls.Add(sideContent);ResizeSide();var p=sideContent;
-        void LabelAt(string s,int y,int h=26,Color? c=null){var l=Theme.Label(s,9,c??Theme.Muted);l.SetBounds(8,y,298,h);p.Controls.Add(l);}
+        Label LabelAt(string s,int y,int h=26,Color? c=null){var l=Theme.Label(s,9,c??Theme.Muted);l.SetBounds(8,y,298,h);p.Controls.Add(l);return l;}
         if(current==null){LabelAt("먼저 영상을 열어 주세요.",10);return;}
         LabelAt(Path.GetFileName(current),0,38,Theme.Text);
         operation=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Theme.Field,ForeColor=Theme.Text,FlatStyle=FlatStyle.Flat};operation.Items.AddRange(new object[]{"구간 추출","현재 지점에서 둘로 분할","오디오 트랙 모두 제거","다른 오디오로 교체","오디오 트랙 추가"});operation.SetBounds(8,50,292,30);p.Controls.Add(operation);
@@ -145,7 +146,8 @@ public sealed partial class PlayerForm
         keyLabel=Theme.Label("키프레임을 확인하고 있습니다…",9,Theme.AccentInk);keyLabel.SetBounds(8,242,292,70);p.Controls.Add(keyLabel);
         var audio=Button("\uE8D6","오디오 파일 선택",()=>{using var d=new OpenFileDialog{Filter="오디오 / 미디어|*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.opus;*.aiff;*.mp4;*.mov;*.mkv|모든 파일|*.*"};if(d.ShowDialog(this)==DialogResult.OK){audioFile=d.FileName;audioLabel!.Text=Path.GetFileName(audioFile);UpdateEditor();}});audio.SetBounds(8,318,36,34);p.Controls.Add(audio);
         audioLabel=Theme.Label(audioFile==null?"추가·교체할 오디오 선택":Path.GetFileName(audioFile),9);audioLabel.SetBounds(52,318,248,38);p.Controls.Add(audioLabel);
-        LabelAt("원본 유지 · 영상과 오디오를 그대로 복사합니다.\n오디오 추가는 믹싱이 아닌 별도 트랙입니다.\n구간 추출 시 원본 크기만큼 임시 공간이 필요합니다.",374,72);
+        compatibleAudioBox=new CheckBox{Text="다른 플레이어 호환 저장 (권장)",Checked=true,AutoSize=false,ForeColor=Theme.Text,BackColor=Theme.Panel,FlatStyle=FlatStyle.Flat,Font=Theme.Font(9)};compatibleAudioBox.SetBounds(8,366,292,30);p.Controls.Add(compatibleAudioBox);compatibleAudioBox.CheckedChanged+=(_,_)=>UpdateEditor();
+        exportHint=LabelAt("",404,100);
         var footer=new Panel{Tag="editorFooter",BackColor=Theme.Panel};side.Controls.Add(footer);
         exportButton=Button("","새 파일로 저장",()=>_=ExportFromUi(),true);exportButton.SetBounds(4,2,300,38);footer.Controls.Add(exportButton);
         progressBar=new ProgressBar{Style=ProgressBarStyle.Continuous};progressBar.SetBounds(4,46,300,5);footer.Controls.Add(progressBar);
@@ -164,10 +166,12 @@ public sealed partial class PlayerForm
     {
         if(operation==null||inBox==null||outBox==null||exportButton==null||keyLabel==null)return;
         var op=operation.SelectedIndex;bool cut=op<2;bool ready=keyFile==current&&keyframes.Count>0;
+        if(compatibleAudioBox!=null){compatibleAudioBox.Visible=op>=3;compatibleAudioBox.Enabled=!exportBusy;}
+        if(exportHint!=null)exportHint.Text=op>=3?"영상은 그대로 복사합니다. 추가 오디오가 기본 트랙입니다.\n"+(compatibleAudioBox?.Checked!=false?"필요한 경우 새 오디오만 호환 형식으로 변환합니다.\nMP4·MOV·MKV: AAC / WebM: Opus.":"새 오디오도 그대로 복사합니다. 다른 플레이어에서 지원되지 않을 수 있습니다.")+"\n오디오 추가는 믹싱이 아닌 별도 트랙입니다.":"원본 스트림을 그대로 복사합니다.\n구간 추출 시 원본 크기만큼 임시 공간이 필요합니다.";
         inBox.Enabled=cut&&!exportBusy;outBox.Enabled=op==0&&!exportBusy;
         var start=MediaTools.Snap(keyframes,(double)inBox.Value);var end=MediaTools.Snap(keyframes,(double)outBox.Value);
         if(Math.Abs((double)outBox.Value-duration)<0.05)end=duration;
-        keyLabel.Text=cut?(ready?$"실제 {(op==0?"추출 시작":"분할")}: {start:0.000}초"+(op==0?$"  →  {end:0.000}초":"")+"\n이전 키프레임으로 맞춥니다.\n컨테이너·오디오 경계에서 약간의 차이가 생깁니다.":"키프레임을 분석하고 있습니다…"):(op>=3?"첫 번째 오디오 트랙을 그대로 추가합니다.\n길이가 달라도 자르거나 반복하지 않습니다.\n파일 형식이 호환되지 않으면 작업이 중단됩니다.":"모든 오디오 트랙을 제거합니다.\n영상은 원본 그대로 복사됩니다.");
+        keyLabel.Text=cut?(ready?$"실제 {(op==0?"추출 시작":"분할")}: {start:0.000}초"+(op==0?$"  →  {end:0.000}초":"")+"\n이전 키프레임으로 맞춥니다.\n컨테이너·오디오 경계에서 약간의 차이가 생깁니다.":"키프레임을 분석하고 있습니다…"):(op>=3?"선택한 파일의 첫 오디오를 기본 트랙으로 추가합니다.\n길이가 달라도 자르거나 반복하지 않습니다.":"모든 오디오 트랙을 제거합니다.\n영상은 원본 그대로 복사됩니다.");
         bool valid=!cut||inBox.Valid&&(op!=0||outBox.Valid);
         if(!valid)keyLabel.Text=$"0~{duration:0.000} 사이의 초 단위 숫자를 입력하세요.";
         exportButton.Enabled=!exportBusy&&valid&&(!cut||ready&&(op==0?end>start:start>0&&start<duration))&&(op<3||File.Exists(audioFile));exportButton.Invalidate();
@@ -183,10 +187,10 @@ public sealed partial class PlayerForm
         var p=new Progress<double>(seconds=>{if(!progress.IsDisposed){progress.Value=Math.Clamp((int)(seconds/Math.Max(0.1,op==0?end-start:duration)*100),0,100);job.Text=$"복사 중  {progress.Value}%";}});
         try{
             string[] outputs;if(op==1)outputs=await MediaTools.Split(file,dialog.FileName,start,ct,seconds=>((IProgress<double>)p).Report(seconds));
-            else{await MediaTools.Export(file,dialog.FileName,new[]{"trim","split","remove","replace","append"}[op],start,end,audioFile,ct,seconds=>((IProgress<double>)p).Report(seconds));outputs=new[]{dialog.FileName};}
-            progress.Value=100;job.Text="저장 완료\n"+string.Join("\n",outputs.Select(Path.GetFileName));status.Text="무손실 편집 완료";
+            else{await MediaTools.Export(file,dialog.FileName,new[]{"trim","split","remove","replace","append"}[op],start,end,audioFile,ct,seconds=>((IProgress<double>)p).Report(seconds),compatibleAudioBox?.Checked!=false);outputs=new[]{dialog.FileName};}
+            progress.Value=100;job.Text="저장 완료\n"+string.Join("\n",outputs.Select(Path.GetFileName));status.Text="영상 편집 완료";
         }catch(OperationCanceledException){job.Text="작업을 취소했습니다.\n완료되지 않은 임시 파일을 정리했습니다.";progress.Value=0;}
-        catch(Exception ex){job.Text="저장하지 못했습니다. 원본은 유지됩니다.";Error(new Exception("스트림을 그대로 저장하지 못했습니다.\n추가 오디오와 컨테이너가 호환되는지 확인하세요.\n\n"+ex.Message));}
+        catch(Exception ex){job.Text="저장하지 못했습니다. 원본은 유지됩니다.";Error(new Exception("저장하지 못했습니다.\n호환 저장을 켜거나 Matroska 형식으로 저장해 보세요.\n\n"+ex.Message));}
         finally{exportBusy=false;operation.Enabled=true;exportToken.Dispose();exportToken=null;UpdateEditor();}
     }
 }

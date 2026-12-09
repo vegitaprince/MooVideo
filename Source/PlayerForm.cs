@@ -65,7 +65,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         screenshotCopyButton=Button("\uE8C8","스크린샷 클립보드 복사 · Ctrl+C",CopyScreenshot);rightButtons.Add(screenshotCopyButton);
         inkButton=Button("\uED63","일시정지 그림 도구 · D",ToggleInk);rightButtons.Add(inkButton);
         rightButtons.Add(Button("\uE8F2","자막 / 오디오 트랙",ShowTracks));
-        editButton=Button("\uE8C6","무손실 편집 · E",()=>ToggleSide("edit"));rightButtons.Add(editButton);
+        editButton=Button("\uE8C6","영상 편집 · E",()=>ToggleSide("edit"));rightButtons.Add(editButton);
         folderButton=Button("\uE8B7","파일 탐색 · Ctrl+Shift+O",()=>ToggleSide("files"));rightButtons.Add(folderButton);
         playlistButton=Button("\uE8FD","재생목록 · P",()=>ToggleSide("playlist"));rightButtons.Add(playlistButton);
         rightButtons.Add(Button("\uE946","파일 정보 / 도움말 · I",()=>ToggleSide("info")));
@@ -73,7 +73,8 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         bottom.Controls.AddRange(leftButtons.Concat(rightButtons).Cast<Control>().ToArray());bottom.Controls.AddRange(new Control[]{seek,time,status});
         seekHit=new SeekHitTarget(seek,screen=>leftButtons.Concat(rightButtons).Any(b=>b.Visible&&b.Bounds.Contains(bottom.PointToClient(screen))));Controls.Add(seekHit);
         foreach(var b in leftButtons.Concat(rightButtons).Concat(header.Controls.OfType<ToolButton>()))b.BackColor=OverlayPanel.KeyColor;
-        InitializeInk();
+        InitializeInk(); InitializePlaylistPolicy();
+        loop.DrawContent=(g,r)=>RepeatIcon.Draw(g,r,repeat=="off"?Theme.Muted:Theme.Text,repeat=="one");
         seek.BackColor=OverlayPanel.KeyColor;
         seek.Seek+=v=>{ClearAnnotations();player?.Seek(v);eofHandled=false;};
         seek.MarkInChanged+=v=>{markIn=v;if(inBox!=null&&sideMode=="edit")inBox.Value=(decimal)v;};
@@ -86,7 +87,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         KeyDown+=OnKey;Resize+=(_,_)=>LayoutPlayer();
         wheelTimer.Tick+=(_,_)=>{wheelTimer.Stop();if(shuttle){shuttle=false;wheelBurst=0;player?.Set("speed",1);player?.Set("pause",shuttleResume?"no":"yes");status.Text=shuttleResume?"1× · 정상 재생":"일시정지";}};
         timer.Tick+=(_,_)=>Tick(); Shown+=OnShown;FormClosing+=OnClosing;Application.AddMessageFilter(this);
-        playlist.AddRange(prefs.Playlist.Where(File.Exists));LayoutPlayer();
+        LayoutPlayer();
     }
     ToolButton Button(string glyph,string label,Action action,bool primary=false){var b=new ToolButton(glyph,label,()=>Safe(action),primary){BackColor=Theme.Panel};tips.SetToolTip(b,label);return b;}
     void Safe(Action a){try{a();}catch(Exception ex){Error(ex);}}
@@ -106,7 +107,9 @@ public sealed partial class PlayerForm:Form,IMessageFilter
             };
             timer.Start();
             bool smokeTest = initialArgs.Contains("--ui-smoke");
-            if (smokeTest && startupFiles.Length > 0)
+            if (smokeTest && initialArgs.Contains("--current-changes"))
+                await RunCurrentChangesSmoke();
+            else if (smokeTest && startupFiles.Length > 0)
                 await RunFileStartupSmoke();
             else if (startupFiles.Length > 0)
                 AddFiles(startupFiles, true);
@@ -200,13 +203,13 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         status.Text=$"창 크기 {scale:0.##}× · {video.Width} × {video.Height}";
     }
     void Remember(){if(player==null)return;prefs.Volume=player.Number("volume",65);prefs.Playlist=playlist.Take(1000).ToList();if(current!=null&&position>0)prefs.Positions[current]=position;if(prefs.Positions.Count>500)prefs.Positions=prefs.Positions.TakeLast(500).ToDictionary();}
-    async void PlayFile(string file)
+    async void PlayFile(string file,bool refreshPlaylist=true)
     {
         if(player==null)return;if(exportBusy){status.Text="편집 작업을 완료하거나 취소한 뒤 다른 영상을 열어 주세요.";return;}if(!File.Exists(file)){Error(new FileNotFoundException("파일을 찾을 수 없습니다.",file));return;}
-        Remember();StopShuttle();ClearAnnotations();current=file;index=playlist.IndexOf(file);markIn=markOut=-1;info=null;eofHandled=false;position=duration=0;
+        Remember();StopShuttle();ClearAnnotations();current=file; if(refreshPlaylist){CancelPlaylistRefresh();playlist.Clear();playlist.Add(file);filter="";libraryPage=0;}index=playlist.FindIndex(p=>p.Equals(file,StringComparison.OrdinalIgnoreCase));markIn=markOut=-1;info=null;eofHandled=false;position=duration=0;
         title.Text=Path.GetFileName(file)+"   ·   MooVideo";Text=title.Text;status.Text="불러오는 중…";
         player.Command("loadfile",file,"replace");probeToken?.Cancel();probeToken=new();var ct=probeToken.Token;
-        _=AddRelatedFiles(file,ct);
+        if(refreshPlaylist)_=RefreshAutomaticPlaylist(file);
         try{var result=await MediaTools.Probe(file,ct);if(ct.IsCancellationRequested||current!=file)return;info=result;TrySizeFirstVideo();status.Text=$"{result.Width} × {result.Height}  ·  {result.Fps:0.###} fps  ·  {result.Codec.ToUpperInvariant()}";if(sideMode=="info")BuildInfo();if(sideMode=="edit")BuildEditor();if(sideMode=="playlist")BuildLibrary();}
         catch(OperationCanceledException){}catch(Exception ex){if(!closing)status.Text="정보 읽기 실패: "+ex.Message.Split('\n')[0];}
     }
@@ -214,24 +217,18 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     public void AddFiles(IEnumerable<string> paths,bool playNow)
     {
         var accepted=new List<string>();foreach(var p in paths){if(Directory.Exists(p)){try{accepted.AddRange(Directory.EnumerateFiles(p).Where(f=>MediaTools.Extensions.Contains(Path.GetExtension(f))).Order(StringComparer.OrdinalIgnoreCase));}catch(Exception ex){Error(ex);}}else if(File.Exists(p))accepted.Add(Path.GetFullPath(p));}
+        if(!playNow)CancelPlaylistRefresh();
         accepted=accepted.Distinct(StringComparer.OrdinalIgnoreCase).ToList();foreach(var p in accepted)if(!playlist.Contains(p,StringComparer.OrdinalIgnoreCase))playlist.Add(p);
         if(playNow&&accepted.Count>0)PlayFile(accepted[0]);else status.Text=$"{accepted.Count}개를 재생목록에 추가했습니다";
         if(sideMode=="playlist")BuildLibrary();
     }
-    async Task AddRelatedFiles(string file,CancellationToken token)
-    {
-        string[] related;try{related=await Task.Run(()=>RelatedFiles.Find(file),token);}catch(OperationCanceledException){return;}if(token.IsCancellationRequested||closing||current!=file||related.Length<2)return;
-        int slot=playlist.FindIndex(p=>related.Contains(p,StringComparer.OrdinalIgnoreCase));if(slot<0)slot=playlist.Count;
-        playlist.RemoveAll(p=>related.Contains(p,StringComparer.OrdinalIgnoreCase));playlist.InsertRange(Math.Min(slot,playlist.Count),related);index=playlist.FindIndex(p=>p.Equals(current,StringComparison.OrdinalIgnoreCase));
-        if(sideMode=="playlist")BuildLibrary();
-    }
-    void TogglePlay(){if(player==null)return;if(current==null){OpenFiles();return;}StopShuttle();if(player.Flag("pause"))ClearAnnotations();if(player.Flag("eof-reached")){player.Seek(0);player.Set("pause","no");eofHandled=false;}else player.Command("cycle","pause");}
-    void Next(int delta){if(playlist.Count==0)return;var next=index+delta;if(next<0)next=playlist.Count-1;if(next>=playlist.Count)next=0;PlayFile(playlist[next]);}
+    void TogglePlay(){if(player==null)return;if(current==null){if(playlist.Count>0)PlayFile(playlist[0],false);else OpenFiles();return;}StopShuttle();if(player.Flag("pause"))ClearAnnotations();if(player.Flag("eof-reached")){player.Seek(0);player.Set("pause","no");eofHandled=false;}else player.Command("cycle","pause");}
+    void Next(int delta){if(playlist.Count==0||playlistBuilding)return;var next=index+delta;if(next<0)next=playlist.Count-1;if(next>=playlist.Count)next=0;PlayFile(playlist[next],false);}
     void Frame(int direction){if(current==null)return;StopShuttle();ClearAnnotations();player?.Set("pause","yes");player?.Command(direction>0?"frame-step":"frame-back-step");}
     void StopShuttle(){wheelTimer.Stop();shuttle=false;wheelBurst=0;player?.Set("speed",1);}
-    void CycleRepeat(){repeat=repeat=="off"?"one":repeat=="one"?"all":"off";loop.Selected=repeat!="off";loop.Invalidate();tips.SetToolTip(loop,"반복: "+(repeat=="off"?"끔":repeat=="one"?"한 곡":"목록"));status.Text="반복: "+(repeat=="off"?"끔":repeat=="one"?"한 곡":"목록");}
+    void CycleRepeat(){repeat=repeat=="off"?"one":repeat=="one"?"all":"off";loop.Selected=repeat!="off";loop.Invalidate();loop.AccessibleName="반복: "+(repeat=="off"?"끔":repeat=="one"?"한 곡":"목록");tips.SetToolTip(loop,"반복: "+(repeat=="off"?"끔":repeat=="one"?"한 곡":"목록"));status.Text="반복: "+(repeat=="off"?"끔":repeat=="one"?"한 곡":"목록");}
     void ShowSpeed(){var m=Menu();foreach(var rate in new[]{0.25,0.5,0.75,1,1.25,1.5,2,3,4}){var r=rate;m.Items.Add($"{r}×",null,(_,_)=>{StopShuttle();player?.Set("speed",r);});}m.Show(speed,new Point(0,-m.PreferredSize.Height));}
-    new ContextMenuStrip Menu(){var m=new ContextMenuStrip{BackColor=Theme.Panel,ForeColor=Theme.Text,ShowImageMargin=false};m.Closed+=(_,_)=>BeginInvoke(m.Dispose);return m;}
+    new ContextMenuStrip Menu(){var m=new ContextMenuStrip{BackColor=Theme.Panel,ForeColor=Theme.Text,ShowImageMargin=false,Renderer=new DarkMenuRenderer(),Font=Theme.Font()};m.Closed+=(_,_)=>BeginInvoke(m.Dispose);return m;}
     void Maximize(){WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;}
     void Fullscreen(){if(!full){restoreBounds=Bounds;restoreState=WindowState;WindowState=FormWindowState.Normal;full=true;Bounds=Screen.FromControl(this).Bounds;}else{full=false;Bounds=restoreBounds;WindowState=restoreState;}lastPointerMove=DateTime.MinValue;volumePopup.Visible=false;LayoutPlayer();}
     void OriginalWindowSize()=>SetVideoWindowScale(1);

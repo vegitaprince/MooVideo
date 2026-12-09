@@ -21,6 +21,7 @@ public sealed class Preferences
     public DateTime LastUpdateCheckUtc { get; set; } = DateTime.MinValue;
     public string Folder { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
     public List<string> Playlist { get; set; } = new();
+    public string PlaylistScope { get; set; } = "folder";
     public Dictionary<string,double> Positions { get; set; } = new();
     public static string DataDirectory => Environment.GetEnvironmentVariable("MOOVIDEO_DATA_DIR")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MooVideo");
     public static string Location => Path.Combine(DataDirectory, "settings.json");
