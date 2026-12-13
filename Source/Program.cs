@@ -9,6 +9,7 @@ static class Program
         if (args.Contains("--self-test")) { SelfTest.Run(args).GetAwaiter().GetResult(); return; }
         Application.ThreadException += (_, e) => MessageBox.Show(e.Exception.Message, "MooVideo", MessageBoxButtons.OK, MessageBoxIcon.Error);
         var smoke=Array.IndexOf(args,"--ui-smoke");if(smoke>=0&&smoke+1<args.Length)Environment.SetEnvironmentVariable("MOOVIDEO_DATA_DIR",Path.Combine(args[smoke+1],"profile"));
+        if (smoke < 0) WindowsIntegration.RefreshTypeNames();
         Application.Run(new PlayerForm(args));
     }
 }

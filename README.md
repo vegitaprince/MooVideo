@@ -1,10 +1,14 @@
-# MooVideo 0.7.0
+# MooVideo 0.7.1
 
 MooView 이미지 뷰어의 간결한 버튼과 하단 조작부를 바탕으로 만든 Windows 동영상 뷰어입니다.
 
-[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.7.0/MooVideo-0.7.0-win-x64.zip)
+[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.7.1/MooVideo-0.7.1-win-x64.zip)
 
 ZIP 전체를 풀고 `App/MooVideo.exe`를 실행하세요.
+
+## 0.7.1 변경 사항
+
+- 탐색기에서 연결된 영상이 MP4, MOV, MKV 등 형식별 이름으로 표시됩니다. 시작할 때 이전 표시를 자동으로 정리합니다.
 
 ## 0.7.0 변경 사항
 
