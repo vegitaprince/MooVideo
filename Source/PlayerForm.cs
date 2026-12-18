@@ -13,9 +13,11 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     readonly SeekHitTarget seekHit;
     readonly System.Windows.Forms.Timer timer=new(){Interval=50},wheelTimer=new(){Interval=240};
     readonly List<ToolButton> leftButtons=new(),rightButtons=new();
-    readonly ToolButton play,volume,speed,windowSize,loop,playlistButton,folderButton,editButton,screenshotSaveButton,screenshotCopyButton;
+    readonly ToolButton play,volume,speed,windowSize,loop,magnifierButton,playlistButton,folderButton,editButton,screenshotSaveButton,screenshotCopyButton;
     readonly GradientShade topShade=new(true),bottomShade=new(false);
     readonly List<ResizeEdge> edges=new();
+    MagnifierOverlay? magnifier;
+    bool magnifierActive=>magnifier is {Visible:true};
     bool firstVideoSized;
     bool playbackStarted;
     readonly ToolButton startupDefaults;
@@ -64,6 +66,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         screenshotSaveButton=Button("\uE8B9","스크린샷 파일로 저장 · S",Screenshot);rightButtons.Add(screenshotSaveButton);
         screenshotCopyButton=Button("\uE8C8","스크린샷 클립보드 복사 · Ctrl+C",CopyScreenshot);rightButtons.Add(screenshotCopyButton);
         inkButton=Button("\uED63","일시정지 그림 도구 · D",ToggleInk);rightButtons.Add(inkButton);
+        magnifierButton=Button("\uE721","돋보기 · Z",ToggleMagnifier);rightButtons.Add(magnifierButton);
         rightButtons.Add(Button("\uE8F2","자막 / 오디오 트랙",ShowTracks));
         editButton=Button("\uE8C6","영상 편집 · E",()=>ToggleSide("edit"));rightButtons.Add(editButton);
         folderButton=Button("\uE8B7","파일 탐색 · Ctrl+Shift+O",()=>ToggleSide("files"));rightButtons.Add(folderButton);
@@ -79,12 +82,12 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         seek.Seek+=v=>{ClearAnnotations();player?.Seek(v);eofHandled=false;};
         seek.MarkInChanged+=v=>{markIn=v;if(inBox!=null&&sideMode=="edit")inBox.Value=(decimal)v;};
         seek.MarkOutChanged+=v=>{markOut=v;if(outBox!=null&&sideMode=="edit")outBox.Value=(decimal)v;};
-        video.MouseClick+=(_,e)=>{if(e.Button==MouseButtons.Right)ShowContext();};
+        video.MouseClick+=(_,e)=>{if(e.Button==MouseButtons.Right){if(magnifierActive)SetMagnifier(false);else ShowContext();}};
         video.DoubleClick+=(_,_)=>TogglePlay();video.MouseDown+=(_,e)=>{if(e.Button==MouseButtons.Left)videoDown=e.Location;};
         video.MouseMove+=(_,e)=>{if(videoDown is Point p&&e.Button==MouseButtons.Left&&Math.Abs(p.X-e.X)+Math.Abs(p.Y-e.Y)>7&&!full){videoDown=null;Native.ReleaseCapture();Native.SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero);}};
         video.MouseUp+=(_,_)=>videoDown=null;video.DragEnter+=DragEnterFiles;video.DragOver+=DragOverFiles;video.DragDrop+=DropFiles;
         DragEnter+=DragEnterFiles;DragOver+=DragOverFiles;DragDrop+=DropFiles;
-        KeyDown+=OnKey;Resize+=(_,_)=>LayoutPlayer();
+        KeyDown+=OnKey;Resize+=(_,_)=>LayoutPlayer();LocationChanged+=(_,_)=>magnifier?.SyncToSurface();
         wheelTimer.Tick+=(_,_)=>{wheelTimer.Stop();if(shuttle){shuttle=false;wheelBurst=0;player?.Set("speed",1);player?.Set("pause",shuttleResume?"no":"yes");status.Text=shuttleResume?"1× · 정상 재생":"일시정지";}};
         timer.Tick+=(_,_)=>Tick(); Shown+=OnShown;FormClosing+=OnClosing;Application.AddMessageFilter(this);
         LayoutPlayer();
@@ -133,7 +136,10 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         seek.SetBounds(14,4,bottom.Width-28,22);int x=14;
         seekHit.SetBounds(bottom.Left+seek.Left,bottom.Top+seek.Top-10,seek.Width,seek.Height+20);
         foreach(var b in leftButtons){bool show=ClientSize.Width>=600||b==leftButtons[0]||b==play||b==volume||b==speed||b==windowSize;b.Visible=show;if(!show)continue;b.SetBounds(x,32,b==play?44:36,36);x+=b.Width+5;}
-        int right=bottom.Width-14;foreach(var b in rightButtons.AsEnumerable().Reverse()){bool show=ClientSize.Width>=600||b==inkButton||b==screenshotSaveButton||b==screenshotCopyButton||b==editButton||b==folderButton||b==playlistButton||b==rightButtons.Last();b.Visible=show;if(!show)continue;right-=36;b.SetBounds(right,compact?72:32,36,36);right-=5;}
+        int rGap=bottom.Width<370?2:5,rMargin=bottom.Width<370?6:14;
+        var visibleRight=rightButtons.Where(b=>ClientSize.Width>=600||b==magnifierButton||b==inkButton||b==screenshotSaveButton||b==screenshotCopyButton||b==editButton||b==folderButton||b==playlistButton||b==rightButtons.Last()).ToList();
+        int rBtnW=Math.Min(36,Math.Max(28,(bottom.Width-rMargin*2-rGap*Math.Max(0,visibleRight.Count-1))/Math.Max(1,visibleRight.Count)));
+        int right=bottom.Width-rMargin;foreach(var b in rightButtons.AsEnumerable().Reverse()){bool show=visibleRight.Contains(b);b.Visible=show;if(!show)continue;right-=rBtnW;b.SetBounds(right,compact?72:32,rBtnW,36);right-=rGap;}
         time.SetBounds(x+12,28,Math.Max(100,right-x-22),24);status.SetBounds(x+12,52,Math.Max(100,right-x-22),22);
         time.Visible=true;status.Visible=!compact;
         if(compact)time.SetBounds(x+8,36,Math.Max(45,bottom.Width-x-22),24);
@@ -142,7 +148,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         volumeSlider.Height=popupHeight-40;
         int edgeWidth=6;var rects=new[]{new Rectangle(0,edgeWidth,edgeWidth,Height-2*edgeWidth),new Rectangle(Width-edgeWidth,edgeWidth,edgeWidth,Height-2*edgeWidth),new Rectangle(edgeWidth,0,Width-2*edgeWidth,edgeWidth),new Rectangle(edgeWidth,Height-edgeWidth,Width-2*edgeWidth,edgeWidth),new Rectangle(0,0,edgeWidth,edgeWidth),new Rectangle(Width-edgeWidth,0,edgeWidth,edgeWidth),new Rectangle(0,Height-edgeWidth,edgeWidth,edgeWidth),new Rectangle(Width-edgeWidth,Height-edgeWidth,edgeWidth,edgeWidth)};
         for(int i=0;i<edges.Count;i++){edges[i].Bounds=rects[i];edges[i].Visible=!full&&WindowState==FormWindowState.Normal;edges[i].BringToFront();}
-        ResizeSide();UpdateChromeVisibility();
+        ResizeSide();UpdateChromeVisibility();magnifier?.SyncToSurface();
     }
     void UpdateChromeVisibility(Point? pointer=null)
     {
@@ -232,6 +238,27 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     void Maximize(){WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;}
     void Fullscreen(){if(!full){restoreBounds=Bounds;restoreState=WindowState;WindowState=FormWindowState.Normal;full=true;Bounds=Screen.FromControl(this).Bounds;}else{full=false;Bounds=restoreBounds;WindowState=restoreState;}lastPointerMove=DateTime.MinValue;volumePopup.Visible=false;LayoutPlayer();}
     void OriginalWindowSize()=>SetVideoWindowScale(1);
+    void ToggleMagnifier()=>SetMagnifier(!magnifierActive);
+    void SetMagnifier(bool on)
+    {
+        if(on){
+            magnifier??=CreateMagnifier();
+            magnifier.Open();
+            magnifierButton.Selected=true;magnifierButton.Invalidate();
+            status.Text="돋보기 1× · 드래그 이동 · 휠 확대/축소 · 우클릭 닫기";
+        }else{
+            magnifier?.CloseOverlay();
+            magnifierButton.Selected=false;magnifierButton.Invalidate();
+            status.Text="돋보기 꺼짐";
+        }
+    }
+    MagnifierOverlay CreateMagnifier()
+    {
+        var m=new MagnifierOverlay(this,video);
+        m.ZoomChanged+=z=>status.Text=$"돋보기 {z:0.##}×";
+        m.DismissRequested+=()=>SetMagnifier(false);
+        return m;
+    }
     void Screenshot(){if(current==null)return;using var d=new SaveFileDialog{Title="현재 프레임과 그림 저장",Filter="PNG 이미지|*.png",FileName=Path.GetFileNameWithoutExtension(current)+"_"+position.ToString("0.000",CultureInfo.InvariantCulture)+".png"};if(d.ShowDialog(this)==DialogResult.OK){SaveFrame(d.FileName);status.Text="프레임 저장 완료";}}
     void CopyScreenshot(){if(current==null||player==null)return;using var image=CaptureFrame();var data=new DataObject();data.SetImage(image);Clipboard.SetDataObject(data,true,5,100);status.Text="스크린샷을 클립보드에 복사했습니다.";}
     void ShowTracks()
@@ -242,19 +269,24 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         m.Items.Add(new ToolStripSeparator());m.Items.Add("자막 0.1초 늦게",null,(_,_)=>player.Command("add","sub-delay","0.1"));m.Items.Add("자막 0.1초 빠르게",null,(_,_)=>player.Command("add","sub-delay","-0.1"));
         m.Show(Cursor.Position);
     }
-    void ShowContext(){var m=Menu();m.Items.Add("파일 열기",null,(_,_)=>OpenFiles());m.Items.Add("재생 / 일시정지",null,(_,_)=>TogglePlay());m.Items.Add("화면에 맞춤",null,(_,_)=>{player?.Set("video-unscaled","no");player?.Set("panscan",0);player?.Set("video-zoom",0);});m.Items.Add("화면 채우기",null,(_,_)=>player?.Set("panscan",1));m.Items.Add("원본 크기로 창 조절",null,(_,_)=>OriginalWindowSize());m.Items.Add("항상 위",null,(_,_)=>TopMost=!TopMost);m.Items.Add("전체화면",null,(_,_)=>Fullscreen());m.Items.Add("파일 정보",null,(_,_)=>ToggleSide("info"));m.Items.Add(new ToolStripSeparator());m.Items.Add("영상 기본 앱 설정",null,(_,_)=>Safe(WindowsIntegration.OpenDefaultApps));m.Items.Add("업데이트 확인",null,(_,_)=>_=CheckForUpdates(true));m.Items.Add(new ToolStripSeparator());m.Items.Add("앱 종료",null,(_,_)=>Close());m.Show(Cursor.Position);}
+    void ShowContext(){var m=Menu();m.Items.Add("파일 열기",null,(_,_)=>OpenFiles());m.Items.Add("재생 / 일시정지",null,(_,_)=>TogglePlay());m.Items.Add("화면에 맞춤",null,(_,_)=>{player?.Set("video-unscaled","no");player?.Set("panscan",0);player?.Set("video-zoom",0);});m.Items.Add("화면 채우기",null,(_,_)=>player?.Set("panscan",1));m.Items.Add(magnifierActive?"돋보기 끄기":"돋보기 켜기",null,(_,_)=>ToggleMagnifier());m.Items.Add("원본 크기로 창 조절",null,(_,_)=>OriginalWindowSize());m.Items.Add("항상 위",null,(_,_)=>TopMost=!TopMost);m.Items.Add("전체화면",null,(_,_)=>Fullscreen());m.Items.Add("파일 정보",null,(_,_)=>ToggleSide("info"));m.Items.Add(new ToolStripSeparator());m.Items.Add("영상 기본 앱 설정",null,(_,_)=>Safe(WindowsIntegration.OpenDefaultApps));m.Items.Add("업데이트 확인",null,(_,_)=>_=CheckForUpdates(true));m.Items.Add(new ToolStripSeparator());m.Items.Add("앱 종료",null,(_,_)=>Close());m.Show(Cursor.Position);}
     void SetUpdatingDisplay(bool updating){video.Updating=updating;startupDefaults.Visible=video.Empty&&!playbackStarted&&!updating;video.Invalidate();}
     void OnKey(object? s,KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Escape && CancelInkColorPick()) { e.Handled = e.SuppressKeyPress = true; return; }
         if(ActiveControl is TextBoxBase||ActiveControl is NumericUpDown)return;
-        bool done=true;Safe(()=>{switch(e.KeyCode){case Keys.O:if(e.Control&&e.Shift)ChooseFolder();else if(e.Control)OpenFiles();else done=false;break;case Keys.Space:TogglePlay();break;case Keys.D:ToggleInk();break;case Keys.Z:if(e.Control&&inkMode)inkCanvas.Undo();else done=false;break;case Keys.PageUp:Next(-1);break;case Keys.PageDown:Next(1);break;case Keys.Left:if(e.Control)Next(-1);else SeekBy(e.Shift?-10:-5);break;case Keys.Right:if(e.Control)Next(1);else SeekBy(e.Shift?10:5);break;case Keys.Up:ChangeVolume(e.Shift?10:5);break;case Keys.Down:ChangeVolume(e.Shift?-10:-5);break;case Keys.Oemcomma:Frame(-1);break;case Keys.OemPeriod:Frame(1);break;case Keys.M:player?.Command("cycle","mute");break;case Keys.F11:case Keys.F:Fullscreen();break;case Keys.D0:if(e.Control)OriginalWindowSize();else done=false;break;case Keys.Escape:if(full)Fullscreen();else if(side.Visible)ToggleSide(sideMode);break;case Keys.P:ToggleSide("playlist");break;case Keys.E:ToggleSide("edit");break;case Keys.I:ToggleSide("info");break;case Keys.S:Screenshot();break;case Keys.C:if(e.Control)CopyScreenshot();else done=false;break;case Keys.Home:player?.Seek(0);break;case Keys.OemOpenBrackets:markIn=position;status.Text="시작점 지정: "+Clock(position);break;case Keys.OemCloseBrackets:markOut=position;status.Text="끝점 지정: "+Clock(position);break;default:done=false;break;}});if(done){e.Handled=true;e.SuppressKeyPress=true;}
+        bool done=true;Safe(()=>{switch(e.KeyCode){case Keys.O:if(e.Control&&e.Shift)ChooseFolder();else if(e.Control)OpenFiles();else done=false;break;case Keys.Space:TogglePlay();break;case Keys.D:ToggleInk();break;case Keys.Z:if(e.Control&&inkMode)inkCanvas.Undo();else if(!e.Control&&!e.Alt)ToggleMagnifier();else done=false;break;case Keys.PageUp:Next(-1);break;case Keys.PageDown:Next(1);break;case Keys.Left:if(e.Control)Next(-1);else SeekBy(e.Shift?-10:-5);break;case Keys.Right:if(e.Control)Next(1);else SeekBy(e.Shift?10:5);break;case Keys.Up:ChangeVolume(e.Shift?10:5);break;case Keys.Down:ChangeVolume(e.Shift?-10:-5);break;case Keys.Oemcomma:Frame(-1);break;case Keys.OemPeriod:Frame(1);break;case Keys.M:player?.Command("cycle","mute");break;case Keys.F11:case Keys.F:Fullscreen();break;case Keys.D0:if(e.Control)OriginalWindowSize();else done=false;break;case Keys.Escape:if(magnifierActive)SetMagnifier(false);else if(full)Fullscreen();else if(side.Visible)ToggleSide(sideMode);break;case Keys.P:ToggleSide("playlist");break;case Keys.E:ToggleSide("edit");break;case Keys.I:ToggleSide("info");break;case Keys.S:Screenshot();break;case Keys.C:if(e.Control)CopyScreenshot();else done=false;break;case Keys.Home:player?.Seek(0);break;case Keys.OemOpenBrackets:markIn=position;status.Text="시작점 지정: "+Clock(position);break;case Keys.OemCloseBrackets:markOut=position;status.Text="끝점 지정: "+Clock(position);break;default:done=false;break;}});if(done){e.Handled=true;e.SuppressKeyPress=true;}
     }
     void ChangeVolume(double d){if(player==null)return;var v=Math.Clamp(player.Number("volume")+d,0,100);player.Set("volume",v);player.Set("mute","no");UpdateControls();}
     void SeekBy(double seconds){if(current==null)return;StopShuttle();ClearAnnotations();player?.Seek(seconds,true);eofHandled=false;}
     public bool PreFilterMessage(ref Message m)
     {
         if(m.Msg==0x100&&Native.GetForegroundWindow()==Handle){var key=(Keys)(int)m.WParam;if(key is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.PageUp or Keys.PageDown){Control? focus=ActiveControl;while(focus is ContainerControl cc&&cc.ActiveControl!=null)focus=cc.ActiveControl;bool nativeView=nativeFiles?.ContainsFocus==true;if(!nativeView&&focus is not TextBoxBase&&focus is not ComboBox&&focus is not TrackBar){var e=new KeyEventArgs(key|ModifierKeys);OnKey(this,e);if(e.Handled)return true;}}}
+        bool onMagnifier=magnifierActive&&(m.HWnd==magnifier!.Handle||magnifier.HitTestScreen(Cursor.Position));
+        if(m.Msg==0x20A&&onMagnifier&&(Native.GetForegroundWindow()==Handle||Native.GetForegroundWindow()==magnifier!.Handle)){
+            var magDelta=(short)(((long)m.WParam>>16)&0xffff);Safe(()=>magnifier!.AdjustZoomByWheel(magDelta));return true;
+        }
+        if(onMagnifier&&(m.Msg==0x201||m.Msg==0x207||m.Msg==0x204))return false;
         if(m.Msg==0x207&&Native.GetForegroundWindow()==Handle){var point=PointToClient(Cursor.Position);if(ClientRectangle.Contains(point)&&!(side.Visible&&side.Bounds.Contains(point))){Safe(Fullscreen);return true;}}
         if(m.Msg==0x201&&!full&&WindowState==FormWindowState.Normal&&Native.GetForegroundWindow()==Handle){
             var hit=PointToClient(Cursor.Position);if(ClientRectangle.Contains(hit)){int edge=10;bool l=hit.X<edge,r=hit.X>=Width-edge,t=hit.Y<edge,b=hit.Y>=Height-edge;int code=t&&l?13:t&&r?14:b&&l?16:b&&r?17:l?10:r?11:t?12:b?15:0;
@@ -284,7 +316,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     void OnClosing(object? sender,FormClosingEventArgs e)
     {
         if(exportBusy){MessageBox.Show(this,"작업을 취소하거나 완료한 뒤 닫아 주세요.","MooVideo");e.Cancel=true;return;}
-        closing=true;Remember();prefs.Save();timer.Stop();wheelTimer.Stop();probeToken?.Cancel();CancelUpdate();libraryToken?.Cancel();keyToken?.Cancel();Application.RemoveMessageFilter(this);player?.Dispose();player=null;
+        closing=true;Remember();prefs.Save();timer.Stop();wheelTimer.Stop();probeToken?.Cancel();CancelUpdate();libraryToken?.Cancel();keyToken?.Cancel();Application.RemoveMessageFilter(this);magnifier?.CloseOverlay();magnifier?.Dispose();magnifier=null;player?.Dispose();player=null;
         timer.Dispose();wheelTimer.Dispose();tips.Dispose();
     }
 }

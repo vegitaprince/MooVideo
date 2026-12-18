@@ -156,6 +156,12 @@ public sealed partial class PlayerForm
             ToggleSide("edit");markIn=1;markOut=3;SyncEditMarkers();ToggleSide("files");Check(seek.MarkIn<0&&seek.MarkOut<0,"switching panels hides edit markers");ToggleSide("files");
             SetVideoWindowScale(1.5);timer.Stop();UpdateChromeVisibility(new Point(100,100));ShowVolumeFlyout();await Task.Delay(250);
             using(var capture=new Bitmap(Width,Height)){using var g=Graphics.FromImage(capture);g.CopyFromScreen(Location,Point.Empty,Size);capture.Save(Path.Combine(resultDir,"ui-0.5.1.png"));}timer.Start();
+            SetMagnifier(true);await Task.Delay(250);Check(magnifierActive&&Math.Abs(magnifier!.Zoom-1.0)<0.01,"magnifier opens at 1x");
+            magnifier!.AdjustZoomByWheel(240);await Task.Delay(220);Check(magnifier.Zoom>1.2,"magnifier wheel zoom in");
+            using(var snap=magnifier.RenderSnapshotBitmap())snap.Save(Path.Combine(resultDir,"ui-magnifier.png"));
+            magnifier.AdjustZoomByWheel(-720);await Task.Delay(150);Check(magnifier.Zoom<1.0&&magnifier.Zoom>=0.5,"magnifier wheel zoom out");
+            var moved=new Point(magnifier.LensCenter.X+40,magnifier.LensCenter.Y-20);magnifier.MoveLensCenter(moved);Check(magnifier.LensCenter==moved,"magnifier drag move");
+            SetMagnifier(false);Check(!magnifierActive,"magnifier closes");
             Fullscreen();UpdateChromeVisibility(new Point(40,40));Check(full&&video.Height==ClientSize.Height&&bottom.Visible&&!header.Visible,"fullscreen controls show on movement");
             lastPointerMove=DateTime.UtcNow.AddSeconds(-3);UpdateChromeVisibility(new Point(40,40));Check(!bottom.Visible&&!header.Visible,"fullscreen controls hide after stillness");
             UpdateChromeVisibility(new Point(90,90));Check(bottom.Visible,"fullscreen controls return on movement");

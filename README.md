@@ -1,10 +1,17 @@
-# MooVideo 0.7.1
+# MooVideo 0.8.0
 
 MooView 이미지 뷰어의 간결한 버튼과 하단 조작부를 바탕으로 만든 Windows 동영상 뷰어입니다.
 
-[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.7.1/MooVideo-0.7.1-win-x64.zip)
+[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.8.0/MooVideo-0.8.0-win-x64.zip)
 
 ZIP 전체를 풀고 `App/MooVideo.exe`를 실행하세요.
+
+## 0.8.0 변경 사항
+
+- 하단 툴바, 우클릭 메뉴, 단축키 `Z`로 켜고 끌 수 있는 원형 돋보기 기능을 추가했습니다.
+- 기본 `1×` 원본 크기로 열리며, 돋보기 위 마우스 휠 스크롤 또는 옆의 회전 눈금 다이얼 드래그로 `0.5×`~`8×` 확대·축소할 수 있습니다(다이얼 더블클릭 시 `1×` 복귀).
+- 현미경/렌즈 배율 링을 모사한 회전 눈금과 널링 톱니 휠로 현재 배율을 표시합니다.
+- 원형 돋보기는 왼쪽 클릭 후 드래그하여 이동할 수 있고, 돋보기 버튼 재클릭·우클릭·`Esc`로 닫을 수 있습니다.
 
 ## 0.7.1 변경 사항
 
@@ -172,6 +179,7 @@ libmpv/FFmpeg 디코더로 H.264, HEVC, AV1, VP9, ProRes, DNxHD, MPEG 계열, HA
 | Esc | 전체화면 또는 오른쪽 패널 닫기 |
 | P / E / I | 목록 / 편집 / 정보 |
 | S | 현재 프레임 PNG 저장 |
+| Z | 돋보기 켜기 / 끄기 |
 | [ / ] | 구간 시작 / 끝 표시 |
 
 ## 소스 빌드
