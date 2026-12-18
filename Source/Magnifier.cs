@@ -10,6 +10,8 @@ internal sealed class MagnifierOverlay : Form
     public const double MinZoom = 0.5;
     public const double MaxZoom = 8.0;
     public const double DefaultZoom = 1.0;
+    public const int MinDiameter = 120;
+    public const int DefaultDiameter = 472;
 
     const int Pad = 14;
     const int DialWidth = 68;
@@ -19,7 +21,7 @@ internal sealed class MagnifierOverlay : Form
 
     static readonly double[] MajorTicks = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0 };
 
-    enum DragMode { None, Move, Dial }
+    enum DragMode { None, Move, Dial, Resize }
 
     readonly Form owner;
     readonly Control surface;
@@ -28,23 +30,29 @@ internal sealed class MagnifierOverlay : Form
     double targetZoom = DefaultZoom;
     double displayZoom = DefaultZoom;
     Point lensCenter;
-    int lensDiameter = 236;
+    int desiredDiameter = DefaultDiameter;
+    int lensDiameter = DefaultDiameter;
     bool dialOnLeft;
+    bool rimHover;
 
     DragMode dragMode = DragMode.None;
     bool rightDown;
     Point dragStartScreen;
     Point dragStartCenter;
+    Point dragStartCenterScreen;
     double dragStartLogZoom;
+    double dragStartRimOffset;
 
     Bitmap? captureBuffer;
     Bitmap? frameBuffer;
 
     public event Action<double>? ZoomChanged;
+    public event Action<int>? DiameterChanged;
     public event Action? DismissRequested;
 
     public double Zoom => targetZoom;
     public Point LensCenter => lensCenter;
+    public int LensDiameter => lensDiameter;
 
     public MagnifierOverlay(Form owner, Control surface)
     {
@@ -77,7 +85,8 @@ internal sealed class MagnifierOverlay : Form
         SetWindowDisplayAffinity(Handle, WdaExcludeFromCapture);
     }
 
-    int DialHeight => Math.Clamp((int)(lensDiameter * 0.78), 104, 182);
+    int MaxDiameterForSurface() => Math.Max(MinDiameter, Math.Min(surface.Width, surface.Height) - 16);
+    int DialHeight => Math.Clamp((int)(lensDiameter * 0.56), 110, 210);
     int OverlayWidth => Pad + lensDiameter + BridgeGap + DialWidth + Pad;
     int OverlayHeight => Pad + lensDiameter + Pad;
 
@@ -108,7 +117,9 @@ internal sealed class MagnifierOverlay : Form
     {
         targetZoom = DefaultZoom;
         displayZoom = DefaultZoom;
+        desiredDiameter = DefaultDiameter;
         lensCenter = new Point(Math.Max(1, surface.Width / 2), Math.Max(1, surface.Height / 2));
+        rimHover = false;
         SyncToSurface(false);
         if (!Visible) Show(owner);
         renderTimer.Start();
@@ -120,16 +131,26 @@ internal sealed class MagnifierOverlay : Form
         renderTimer.Stop();
         dragMode = DragMode.None;
         rightDown = false;
+        rimHover = false;
         Capture = false;
         if (Visible) Hide();
+    }
+
+    public void SetLensDiameter(int diameter)
+    {
+        desiredDiameter = Math.Clamp(diameter, MinDiameter, MaxDiameterForSurface());
+        lensDiameter = desiredDiameter;
+        ClampCenter();
+        UpdateDialSide();
+        DiameterChanged?.Invoke(lensDiameter);
+        if (Visible) RenderFrame();
     }
 
     public void SyncToSurface(bool renderNow = true)
     {
         if (surface.Width <= 0 || surface.Height <= 0) return;
 
-        int minDim = Math.Min(surface.Width, surface.Height);
-        lensDiameter = Math.Clamp(minDim - 48, 120, 236);
+        lensDiameter = Math.Clamp(desiredDiameter, MinDiameter, MaxDiameterForSurface());
         ClampCenter();
         UpdateDialSide();
 
@@ -159,7 +180,7 @@ internal sealed class MagnifierOverlay : Form
     {
         if (!Visible) return false;
         var local = new Point(screenPoint.X - Left, screenPoint.Y - Top);
-        return IsInLens(local, 4) || IsInDial(local, 4);
+        return IsInLens(local, 6) || IsInDial(local, 4);
     }
 
     bool IsInLens(Point local, int margin = 0)
@@ -169,6 +190,27 @@ internal sealed class MagnifierOverlay : Form
         double dy = local.Y - c.Y;
         double r = lensDiameter / 2.0 + margin;
         return dx * dx + dy * dy <= r * r;
+    }
+
+    bool IsOnLensRim(Point local)
+    {
+        var c = LocalLensCenter;
+        double dx = local.X - c.X;
+        double dy = local.Y - c.Y;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+        double r = lensDiameter / 2.0;
+        return dist >= r - 11.0 && dist <= r + 5.0;
+    }
+
+    Cursor GetRimCursor(Point local)
+    {
+        var c = LocalLensCenter;
+        double angle = Math.Atan2(local.Y - c.Y, local.X - c.X) * (180.0 / Math.PI);
+        double a = ((angle % 180.0) + 180.0) % 180.0;
+        if (a < 22.5 || a >= 157.5) return Cursors.SizeWE;
+        if (a < 67.5) return Cursors.SizeNWSE;
+        if (a < 112.5) return Cursors.SizeNS;
+        return Cursors.SizeNESW;
     }
 
     bool IsInDial(Point local, int margin = 0)
@@ -232,7 +274,17 @@ internal sealed class MagnifierOverlay : Form
             dragStartLogZoom = Math.Log2(targetZoom);
             Capture = true;
         }
-        else if (IsInLens(e.Location, 2))
+        else if (IsOnLensRim(e.Location))
+        {
+            dragMode = DragMode.Resize;
+            dragStartCenterScreen = surface.PointToScreen(lensCenter);
+            var cur = Cursor.Position;
+            double dist = Math.Sqrt(Math.Pow(cur.X - dragStartCenterScreen.X, 2) + Math.Pow(cur.Y - dragStartCenterScreen.Y, 2));
+            dragStartRimOffset = dist - (lensDiameter / 2.0);
+            Capture = true;
+            if (Visible) RenderFrame();
+        }
+        else if (IsInLens(e.Location, 0))
         {
             dragMode = DragMode.Move;
             dragStartScreen = Cursor.Position;
@@ -261,7 +313,37 @@ internal sealed class MagnifierOverlay : Form
             return;
         }
 
-        Cursor = IsInDial(e.Location, 3) ? Cursors.SizeNS : IsInLens(e.Location, 2) ? Cursors.SizeAll : Cursors.Default;
+        if (dragMode == DragMode.Resize)
+        {
+            var cur = Cursor.Position;
+            double dist = Math.Sqrt(Math.Pow(cur.X - dragStartCenterScreen.X, 2) + Math.Pow(cur.Y - dragStartCenterScreen.Y, 2));
+            int nextDiameter = (int)Math.Round((dist - dragStartRimOffset) * 2.0);
+            SetLensDiameter(nextDiameter);
+            return;
+        }
+
+        bool onDial = IsInDial(e.Location, 3);
+        bool nextRimHover = !onDial && IsOnLensRim(e.Location);
+        if (nextRimHover != rimHover)
+        {
+            rimHover = nextRimHover;
+            if (Visible) RenderFrame();
+        }
+
+        Cursor = onDial ? Cursors.SizeNS
+            : nextRimHover ? GetRimCursor(e.Location)
+            : IsInLens(e.Location, 0) ? Cursors.SizeAll
+            : Cursors.Default;
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (rimHover)
+        {
+            rimHover = false;
+            if (Visible) RenderFrame();
+        }
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -277,8 +359,10 @@ internal sealed class MagnifierOverlay : Form
 
         if (e.Button == MouseButtons.Left && dragMode != DragMode.None)
         {
+            bool wasResize = dragMode == DragMode.Resize;
             dragMode = DragMode.None;
             Capture = false;
+            if (wasResize && Visible) RenderFrame();
         }
     }
 
@@ -352,7 +436,7 @@ internal sealed class MagnifierOverlay : Form
 
             DrawDropShadows(g, lensRect, dialRect);
             DrawMechanicalBridge(g, localCenter, r, dialRect);
-            DrawLens(g, lensRect, localCenter, r, capHalf, srcSize);
+            DrawLens(g, lensRect, localCenter, capHalf, srcSize);
             DrawRotaryDial(g, dialRect, zoom);
         }
 
@@ -408,7 +492,7 @@ internal sealed class MagnifierOverlay : Form
         g.DrawLine(botLine, bridge.Left, bridge.Bottom, bridge.Right, bridge.Bottom);
     }
 
-    void DrawLens(Graphics g, Rectangle lensRect, Point c, int r, int capHalf, double srcSize)
+    void DrawLens(Graphics g, Rectangle lensRect, Point c, int capHalf, double srcSize)
     {
         var innerRect = lensRect;
         innerRect.Inflate(-4, -4);
@@ -452,6 +536,12 @@ internal sealed class MagnifierOverlay : Form
         using var bevelBrush = new LinearGradientBrush(bevelRect, Color.FromArgb(230, 148, 162, 174), Color.FromArgb(230, 46, 54, 62), 45f);
         using var bevelPen = new Pen(bevelBrush, 1.6f);
         g.DrawEllipse(bevelPen, bevelRect);
+
+        if (rimHover || dragMode == DragMode.Resize)
+        {
+            using var rimGlow = new Pen(Color.FromArgb(215, 255, 166, 86), 2.2f);
+            g.DrawEllipse(rimGlow, bevelRect);
+        }
 
         using var innerLip = new Pen(Color.FromArgb(220, 8, 11, 14), 1f);
         g.DrawEllipse(innerLip, innerRect);
@@ -709,4 +799,90 @@ internal sealed class MagnifierOverlay : Form
 
     [DllImport("gdi32.dll")]
     static extern bool DeleteDC(IntPtr dc);
+}
+
+internal sealed class MagnifierIntroCallout : Control
+{
+    int pointerX = 148;
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int PointerX
+    {
+        get => pointerX;
+        set { pointerX = value; Invalidate(); }
+    }
+
+    public event Action? Dismissed;
+
+    public MagnifierIntroCallout()
+    {
+        Size = new Size(296, 74);
+        BackColor = OverlayPanel.KeyColor;
+        Cursor = Cursors.Hand;
+        TabStop = false;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var p = base.CreateParams;
+            p.ExStyle |= 0x00080000;
+            return p;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Native.SetLayeredWindowAttributes(Handle, 0x010001, 255, 1);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        Dismissed?.Invoke();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(OverlayPanel.KeyColor);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+        int bodyH = Height - 10;
+        var card = new Rectangle(1, 1, Width - 3, bodyH - 2);
+        int tipX = Math.Clamp(pointerX, 18, Width - 18);
+
+        using var bg = new SolidBrush(Theme.Panel);
+        g.FillRoundedRectangle(bg, card, new Size(10, 10));
+
+        var arrow = new[]
+        {
+            new Point(tipX - 8, card.Bottom - 1),
+            new Point(tipX, Height - 2),
+            new Point(tipX + 8, card.Bottom - 1)
+        };
+        g.FillPolygon(bg, arrow);
+
+        using var border = new Pen(Color.FromArgb(235, 255, 166, 86), 1.5f);
+        g.DrawRoundedRectangle(border, card, new Size(10, 10));
+        g.DrawLine(border, tipX - 8, card.Bottom, tipX, Height - 2);
+        g.DrawLine(border, tipX, Height - 2, tipX + 8, card.Bottom);
+        using var patch = new Pen(Theme.Panel, 2f);
+        g.DrawLine(patch, tipX - 6, card.Bottom, tipX + 6, card.Bottom);
+
+        var badgeRect = new Rectangle(12, 14, 34, 34);
+        using var badgeBg = new SolidBrush(Color.FromArgb(52, 255, 146, 66));
+        g.FillRoundedRectangle(badgeBg, badgeRect, new Size(8, 8));
+        using var iconFont = new Font(Theme.IconFontName, 14);
+        Theme.DrawText(g, "\uE721", iconFont, Color.FromArgb(255, 255, 178, 102), badgeRect, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+
+        using var titleFont = Theme.Font(9.5f, FontStyle.Bold);
+        using var subFont = Theme.Font(8.2f);
+        Theme.DrawText(g, "돋보기 기능이 추가되었습니다.", titleFont, Theme.Text, new Rectangle(54, 10, Width - 66, 22));
+        Theme.DrawText(g, "클릭·Z 켜기 · 휠 배율 · 테두리 크기 조절", subFont, Theme.Muted, new Rectangle(54, 33, Width - 66, 20));
+    }
 }

@@ -1,10 +1,15 @@
-# MooVideo 0.8.0
+# MooVideo 0.8.1
 
 MooView 이미지 뷰어의 간결한 버튼과 하단 조작부를 바탕으로 만든 Windows 동영상 뷰어입니다.
 
-[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.8.0/MooVideo-0.8.0-win-x64.zip)
+[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.8.1/MooVideo-0.8.1-win-x64.zip)
 
 ZIP 전체를 풀고 `App/MooVideo.exe`를 실행하세요.
+
+## 0.8.1 변경 사항
+
+- 돋보기 기본 크기를 2배로 키웠고, 원형 돋보기 외곽 테두리를 드래그해 크기를 조절할 수 있습니다.
+- 업데이트 후 처음 실행할 때 한 번만 돋보기 기능 안내 문구와 돋보기 버튼 강조 표시를 보여줍니다.
 
 ## 0.8.0 변경 사항
 

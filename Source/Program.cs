@@ -19,6 +19,7 @@ public sealed class Preferences
     public int ThumbnailSize { get; set; } = 136;
     public int DrawingPenSize { get; set; } = 1;
     public int DrawingEraserSize { get; set; } = 1;
+    public bool MagnifierIntroShown { get; set; } = false;
     public DateTime LastUpdateCheckUtc { get; set; } = DateTime.MinValue;
     public string Folder { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
     public List<string> Playlist { get; set; } = new();

@@ -14,7 +14,7 @@ static class Theme
 }
 sealed class ToolButton:Control
 {
-    public string Glyph=""; public bool Selected; public bool Primary; bool hover;
+    public string Glyph=""; public bool Selected; public bool Primary; public bool Highlight; public float HighlightPulse; bool hover;
     internal Action<Graphics,Rectangle>? DrawContent;
     public ToolButton(string glyph,string label,Action action,bool primary=false)
     {
@@ -28,10 +28,20 @@ sealed class ToolButton:Control
         var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
         using var bg=new SolidBrush(Primary?(hover?Theme.Hover:Theme.Line):Selected?Theme.Field:hover?Theme.Hover:BackColor);
         g.FillRoundedRectangle(bg,new Rectangle(1,1,Width-2,Height-2),new Size(8,8));
+        if(Highlight){
+            float pulse=Math.Clamp(HighlightPulse,0f,1f);
+            using var glowBg=new SolidBrush(Color.FromArgb(55+(int)(pulse*55),255,146,66));
+            g.FillRoundedRectangle(glowBg,new Rectangle(1,1,Width-2,Height-2),new Size(8,8));
+        }
         var c=!Enabled?Theme.Muted:Theme.Text;
         using var font=new Font(Theme.IconFontName,14); using var text=Theme.Font(9);
         if(DrawContent!=null)DrawContent(g,ClientRectangle);
         else Theme.DrawText(g,Glyph.Length>0?Glyph:Text,Glyph.Length>0?font:text,c,ClientRectangle,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|(Glyph.Length>0?TextFormatFlags.NoPadding:TextFormatFlags.EndEllipsis));
+        if(Highlight){
+            float pulse=Math.Clamp(HighlightPulse,0f,1f);
+            using var hp=new Pen(Color.FromArgb(185+(int)(pulse*70),255,166,86),2f);
+            g.DrawRoundedRectangle(hp,new Rectangle(2,2,Width-4,Height-4),new Size(7,7));
+        }
         if(Focused) {using var p=new Pen(Theme.Accent,2);g.DrawRectangle(p,3,3,Width-7,Height-7);}
     }
 }

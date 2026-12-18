@@ -17,6 +17,8 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     readonly GradientShade topShade=new(true),bottomShade=new(false);
     readonly List<ResizeEdge> edges=new();
     MagnifierOverlay? magnifier;
+    readonly MagnifierIntroCallout magnifierIntro=new(){Visible=false};
+    DateTime magnifierIntroUntil=DateTime.MinValue;
     bool magnifierActive=>magnifier is {Visible:true};
     bool firstVideoSized;
     bool playbackStarted;
@@ -38,7 +40,8 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         checkAfterStartupFile = startupFiles.Length > 0 && !args.Contains("--ui-smoke");
         AutoScaleMode=AutoScaleMode.Dpi; FormBorderStyle=FormBorderStyle.None;MinimumSize=new(320,180);Size=new(1360,840);StartPosition=FormStartPosition.CenterScreen;KeyPreview=true;AllowDrop=true;
         var ico=Path.Combine(AppContext.BaseDirectory,"MooVideo.ico");if(File.Exists(ico))Icon=new Icon(ico);
-        Controls.Add(video);Controls.Add(topShade);Controls.Add(bottomShade); Controls.Add(side); Controls.Add(bottom); Controls.Add(header);Controls.Add(volumePopup);
+        Controls.Add(video);Controls.Add(topShade);Controls.Add(bottomShade); Controls.Add(side); Controls.Add(bottom); Controls.Add(header);Controls.Add(volumePopup);Controls.Add(magnifierIntro);
+        magnifierIntro.Dismissed+=DismissMagnifierIntro;
         startupDefaults=Button("","기본 앱 설정",WindowsIntegration.OpenDefaultApps,true);
         Controls.Add(startupDefaults);
         foreach(var hit in new[]{10,11,12,15,13,14,16,17}){var edge=new ResizeEdge(this,hit);edges.Add(edge);Controls.Add(edge);}
@@ -110,6 +113,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
             };
             timer.Start();
             bool smokeTest = initialArgs.Contains("--ui-smoke");
+            if (!smokeTest) ShowMagnifierIntroIfNeeded();
             if (smokeTest && initialArgs.Contains("--current-changes"))
                 await RunCurrentChangesSmoke();
             else if (smokeTest && startupFiles.Length > 0)
@@ -148,7 +152,16 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         volumeSlider.Height=popupHeight-40;
         int edgeWidth=6;var rects=new[]{new Rectangle(0,edgeWidth,edgeWidth,Height-2*edgeWidth),new Rectangle(Width-edgeWidth,edgeWidth,edgeWidth,Height-2*edgeWidth),new Rectangle(edgeWidth,0,Width-2*edgeWidth,edgeWidth),new Rectangle(edgeWidth,Height-edgeWidth,Width-2*edgeWidth,edgeWidth),new Rectangle(0,0,edgeWidth,edgeWidth),new Rectangle(Width-edgeWidth,0,edgeWidth,edgeWidth),new Rectangle(0,Height-edgeWidth,edgeWidth,edgeWidth),new Rectangle(Width-edgeWidth,Height-edgeWidth,edgeWidth,edgeWidth)};
         for(int i=0;i<edges.Count;i++){edges[i].Bounds=rects[i];edges[i].Visible=!full&&WindowState==FormWindowState.Normal;edges[i].BringToFront();}
-        ResizeSide();UpdateChromeVisibility();magnifier?.SyncToSurface();
+        ResizeSide();UpdateChromeVisibility();
+        if(magnifierIntro.Visible){
+            int btnCenterX=bottom.Left+magnifierButton.Left+magnifierButton.Width/2;
+            int introX=Math.Clamp(btnCenterX-magnifierIntro.Width/2,8,Math.Max(8,ClientSize.Width-magnifierIntro.Width-8));
+            int introY=Math.Max(8,bottom.Top+magnifierButton.Top-magnifierIntro.Height-6);
+            magnifierIntro.PointerX=btnCenterX-introX;
+            magnifierIntro.SetBounds(introX,introY,magnifierIntro.Width,magnifierIntro.Height);
+            magnifierIntro.BringToFront();
+        }
+        magnifier?.SyncToSurface();
     }
     void UpdateChromeVisibility(Point? pointer=null)
     {
@@ -157,8 +170,8 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         bool onVolume=volumePopup.Visible&&volumePopup.Bounds.Contains(p),onButton=bottom.Visible&&volume.Bounds.Contains(bottom.PointToClient(PointToScreen(p)));
         if(onVolume||onButton)lastVolumeHover=now;
         if(volumePopup.Visible&&!volumeSlider.Dragging&&!onVolume&&!onButton&&now>volumeFeedbackUntil&&(now-lastVolumeHover).TotalMilliseconds>350)volumePopup.Visible=false;
-        bool hold=seek.Dragging||bottom.Visible&&bottom.Bounds.Contains(p)||sideOpen&&side.Visible&&side.Bounds.Contains(p)||volumePopup.Visible&&onVolume;
-        bool visible=inside&&(!full||(now-lastPointerMove).TotalSeconds<2.2||hold);
+        bool hold=seek.Dragging||magnifierIntro.Visible||bottom.Visible&&bottom.Bounds.Contains(p)||sideOpen&&side.Visible&&side.Bounds.Contains(p)||volumePopup.Visible&&onVolume;
+        bool visible=magnifierIntro.Visible||(inside&&(!full||(now-lastPointerMove).TotalSeconds<2.2||hold));
         bottom.Visible=visible;header.Visible=visible&&!full;side.Visible=sideOpen&&(!full||visible);
         seekHit.Visible=visible;
         bottomShade.Visible=visible;topShade.Visible=visible&&!full;
@@ -175,6 +188,10 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         time.Text=ClientSize.Width<600?Clock(position):$"{Clock(position)} / {Clock(duration)}";UpdateControls();
         if(current!=null&&!shuttle&&player.Flag("eof-reached")&&!eofHandled){eofHandled=true;if(repeat=="one"){player.Seek(0);player.Set("pause","no");eofHandled=false;}else if(index+1<playlist.Count||repeat=="all")Next(1);}
         if((DateTime.UtcNow-lastSave).TotalSeconds>15){Remember();prefs.Save();lastSave=DateTime.UtcNow;}
+        if(magnifierIntro.Visible){
+            if(DateTime.UtcNow>=magnifierIntroUntil)DismissMagnifierIntro();
+            else{magnifierButton.HighlightPulse=(float)(0.5+0.5*Math.Sin(Environment.TickCount64/190.0));magnifierButton.Invalidate();}
+        }
         OfferPreparedUpdate();
     }
     void UpdateControls(){if(player==null)return;play.Glyph=player.Flag("pause")||current==null?"\uE768":"\uE769";play.Invalidate();volume.Glyph=player.Flag("mute")?"\uE74F":"\uE767";volume.Invalidate();volumeState.Text=player.Flag("mute")?"MUTE":$"{player.Number("volume"):0}%";if(!volumeSlider.Dragging)volumeSlider.Level=(int)Math.Round(player.Number("volume"));speed.Text=$"{player.Number("speed",1):0.##}×";speed.Invalidate();}
@@ -239,13 +256,30 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     void Fullscreen(){if(!full){restoreBounds=Bounds;restoreState=WindowState;WindowState=FormWindowState.Normal;full=true;Bounds=Screen.FromControl(this).Bounds;}else{full=false;Bounds=restoreBounds;WindowState=restoreState;}lastPointerMove=DateTime.MinValue;volumePopup.Visible=false;LayoutPlayer();}
     void OriginalWindowSize()=>SetVideoWindowScale(1);
     void ToggleMagnifier()=>SetMagnifier(!magnifierActive);
+    void ShowMagnifierIntroIfNeeded(bool forceCheck=false)
+    {
+        if(!forceCheck&&initialArgs.Contains("--ui-smoke"))return;
+        if(prefs.MagnifierIntroShown)return;
+        prefs.MagnifierIntroShown=true;prefs.Save();
+        magnifierButton.Highlight=true;magnifierButton.HighlightPulse=1f;magnifierButton.Invalidate();
+        magnifierIntroUntil=DateTime.UtcNow.AddSeconds(12);
+        magnifierIntro.Visible=true;
+        LayoutPlayer();
+    }
+    void DismissMagnifierIntro()
+    {
+        if(!magnifierIntro.Visible&&!magnifierButton.Highlight)return;
+        magnifierIntro.Visible=false;magnifierIntroUntil=DateTime.MinValue;
+        magnifierButton.Highlight=false;magnifierButton.Invalidate();
+    }
     void SetMagnifier(bool on)
     {
         if(on){
+            DismissMagnifierIntro();
             magnifier??=CreateMagnifier();
             magnifier.Open();
             magnifierButton.Selected=true;magnifierButton.Invalidate();
-            status.Text="돋보기 1× · 드래그 이동 · 휠 확대/축소 · 우클릭 닫기";
+            status.Text="돋보기 1× · 드래그 이동 · 테두리 크기 조절 · 휠 배율 · 우클릭 닫기";
         }else{
             magnifier?.CloseOverlay();
             magnifierButton.Selected=false;magnifierButton.Invalidate();
@@ -256,6 +290,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     {
         var m=new MagnifierOverlay(this,video);
         m.ZoomChanged+=z=>status.Text=$"돋보기 {z:0.##}×";
+        m.DiameterChanged+=d=>status.Text=$"돋보기 크기 {d}px · {m.Zoom:0.##}×";
         m.DismissRequested+=()=>SetMagnifier(false);
         return m;
     }
@@ -275,7 +310,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     {
         if (e.KeyCode == Keys.Escape && CancelInkColorPick()) { e.Handled = e.SuppressKeyPress = true; return; }
         if(ActiveControl is TextBoxBase||ActiveControl is NumericUpDown)return;
-        bool done=true;Safe(()=>{switch(e.KeyCode){case Keys.O:if(e.Control&&e.Shift)ChooseFolder();else if(e.Control)OpenFiles();else done=false;break;case Keys.Space:TogglePlay();break;case Keys.D:ToggleInk();break;case Keys.Z:if(e.Control&&inkMode)inkCanvas.Undo();else if(!e.Control&&!e.Alt)ToggleMagnifier();else done=false;break;case Keys.PageUp:Next(-1);break;case Keys.PageDown:Next(1);break;case Keys.Left:if(e.Control)Next(-1);else SeekBy(e.Shift?-10:-5);break;case Keys.Right:if(e.Control)Next(1);else SeekBy(e.Shift?10:5);break;case Keys.Up:ChangeVolume(e.Shift?10:5);break;case Keys.Down:ChangeVolume(e.Shift?-10:-5);break;case Keys.Oemcomma:Frame(-1);break;case Keys.OemPeriod:Frame(1);break;case Keys.M:player?.Command("cycle","mute");break;case Keys.F11:case Keys.F:Fullscreen();break;case Keys.D0:if(e.Control)OriginalWindowSize();else done=false;break;case Keys.Escape:if(magnifierActive)SetMagnifier(false);else if(full)Fullscreen();else if(side.Visible)ToggleSide(sideMode);break;case Keys.P:ToggleSide("playlist");break;case Keys.E:ToggleSide("edit");break;case Keys.I:ToggleSide("info");break;case Keys.S:Screenshot();break;case Keys.C:if(e.Control)CopyScreenshot();else done=false;break;case Keys.Home:player?.Seek(0);break;case Keys.OemOpenBrackets:markIn=position;status.Text="시작점 지정: "+Clock(position);break;case Keys.OemCloseBrackets:markOut=position;status.Text="끝점 지정: "+Clock(position);break;default:done=false;break;}});if(done){e.Handled=true;e.SuppressKeyPress=true;}
+        bool done=true;Safe(()=>{switch(e.KeyCode){case Keys.O:if(e.Control&&e.Shift)ChooseFolder();else if(e.Control)OpenFiles();else done=false;break;case Keys.Space:TogglePlay();break;case Keys.D:ToggleInk();break;case Keys.Z:if(e.Control&&inkMode)inkCanvas.Undo();else if(!e.Control&&!e.Alt)ToggleMagnifier();else done=false;break;case Keys.PageUp:Next(-1);break;case Keys.PageDown:Next(1);break;case Keys.Left:if(e.Control)Next(-1);else SeekBy(e.Shift?-10:-5);break;case Keys.Right:if(e.Control)Next(1);else SeekBy(e.Shift?10:5);break;case Keys.Up:ChangeVolume(e.Shift?10:5);break;case Keys.Down:ChangeVolume(e.Shift?-10:-5);break;case Keys.Oemcomma:Frame(-1);break;case Keys.OemPeriod:Frame(1);break;case Keys.M:player?.Command("cycle","mute");break;case Keys.F11:case Keys.F:Fullscreen();break;case Keys.D0:if(e.Control)OriginalWindowSize();else done=false;break;case Keys.Escape:if(magnifierIntro.Visible)DismissMagnifierIntro();else if(magnifierActive)SetMagnifier(false);else if(full)Fullscreen();else if(side.Visible)ToggleSide(sideMode);break;case Keys.P:ToggleSide("playlist");break;case Keys.E:ToggleSide("edit");break;case Keys.I:ToggleSide("info");break;case Keys.S:Screenshot();break;case Keys.C:if(e.Control)CopyScreenshot();else done=false;break;case Keys.Home:player?.Seek(0);break;case Keys.OemOpenBrackets:markIn=position;status.Text="시작점 지정: "+Clock(position);break;case Keys.OemCloseBrackets:markOut=position;status.Text="끝점 지정: "+Clock(position);break;default:done=false;break;}});if(done){e.Handled=true;e.SuppressKeyPress=true;}
     }
     void ChangeVolume(double d){if(player==null)return;var v=Math.Clamp(player.Number("volume")+d,0,100);player.Set("volume",v);player.Set("mute","no");UpdateControls();}
     void SeekBy(double seconds){if(current==null)return;StopShuttle();ClearAnnotations();player?.Seek(seconds,true);eofHandled=false;}
