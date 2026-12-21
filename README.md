@@ -1,10 +1,16 @@
-# MooVideo 0.8.1
+# MooVideo 0.9.0
 
 MooView 이미지 뷰어의 간결한 버튼과 하단 조작부를 바탕으로 만든 Windows 동영상 뷰어입니다.
 
-[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.8.1/MooVideo-0.8.1-win-x64.zip)
+[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.9.0/MooVideo-0.9.0-win-x64.zip)
 
 ZIP 전체를 풀고 `App/MooVideo.exe`를 실행하세요.
+
+## 0.9.0 변경 사항
+
+- **2개 영상 동시 재생 버튼 (`V`)**: 하나의 플레이어에서 두 영상을 좌·우 나란히 띄워 동시에 재생·일시정지·되감기/탐색·프레임 이동·배속 조절을 할 수 있습니다.
+- **A | B 슬라이드 비교 버튼 (`B`)**: 두 영상을 같은 화면 위치에 겹쳐 두고 가운데 구분선(`A | B` 핸들)을 좌우로 드래그해 실시간으로 비교할 수 있습니다(핸들 더블클릭 시 50 : 50 복귀).
+- 상단 비교 보조 바에서 `B 열기`(비교 영상 변경), `A↔B`(위치 교체), `소리 A / B / A+B` 전환, `싱크`(즉시 시간 동기화)를 지원하며, 오른쪽 영역에 파일을 드래그 앤 드롭하거나 재생목록 우클릭 메뉴로도 비교 영상을 바로 열 수 있습니다. 비교 중 스크린샷 저장(`S`)과 복사(`Ctrl+C`), 돋보기(`Z`)도 함께 동작합니다.
 
 ## 0.8.1 변경 사항
 
@@ -185,6 +191,8 @@ libmpv/FFmpeg 디코더로 H.264, HEVC, AV1, VP9, ProRes, DNxHD, MPEG 계열, HA
 | P / E / I | 목록 / 편집 / 정보 |
 | S | 현재 프레임 PNG 저장 |
 | Z | 돋보기 켜기 / 끄기 |
+| V | 2개 영상 동시 재생 (좌·우 나란히) |
+| B | A \| B 슬라이드 비교 |
 | [ / ] | 구간 시작 / 끝 표시 |
 
 ## 소스 빌드

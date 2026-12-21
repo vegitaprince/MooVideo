@@ -722,7 +722,9 @@ public sealed partial class PlayerForm
 
     void ToggleInk()
     {
-        if(current==null||player==null||player.Number("video-params/w")<=0)return;StopShuttle();player.Set("pause","yes");
+        if(current==null||player==null||player.Number("video-params/w")<=0)return;
+        if(CompareActive)SetCompareMode(CompareMode.None);
+        StopShuttle();player.Set("pause","yes");
         inkMode=!inkMode;
         if(inkMode){player.Set("panscan",0);player.Set("video-zoom",0);player.Set("video-unscaled","no");PrepareInk();}
         UpdateInkTools();LayoutInk();
@@ -777,12 +779,12 @@ public sealed partial class PlayerForm
         if(inkButton==null)return;
         double aspect=player?.Number("video-out-params/dw",0)??0;double dh=player?.Number("video-out-params/dh",0)??0;
         aspect=aspect>0&&dh>0?aspect/dh:(double)Math.Max(1,info?.Width??16)/Math.Max(1,info?.Height??9);
-        int w=video.Width,h=(int)Math.Round(w/aspect);if(h>video.Height){h=video.Height;w=(int)Math.Round(h*aspect);}
-        inkCanvas.SetBounds(video.Left+(video.Width-w)/2,video.Top+(video.Height-h)/2,w,h);
-        int columns = Math.Clamp((video.Width - 14) / 34, 1, inkTools.Controls.Count);
+        int w=videoStage.Width,h=(int)Math.Round(w/aspect);if(h>videoStage.Height){h=videoStage.Height;w=(int)Math.Round(h*aspect);}
+        inkCanvas.SetBounds(videoStage.Left+(videoStage.Width-w)/2,videoStage.Top+(videoStage.Height-h)/2,w,h);
+        int columns = Math.Clamp((videoStage.Width - 14) / 34, 1, inkTools.Controls.Count);
         int toolbarWidth = columns * 34 + 6;
         int rows = (inkTools.Controls.Count + columns - 1) / columns;
-        inkTools.SetBounds(video.Left + Math.Max(4, (video.Width - toolbarWidth) / 2), 48, toolbarWidth, rows * 36 + 8);
+        inkTools.SetBounds(videoStage.Left + Math.Max(4, (videoStage.Width - toolbarWidth) / 2), 48, toolbarWidth, rows * 36 + 8);
         for (int i = 0; i < inkTools.Controls.Count; i++)
             inkTools.Controls[i].SetBounds(4 + (i % columns) * 34, 4 + (i / columns) * 36, 32, 34);
     }
@@ -794,6 +796,8 @@ public sealed partial class PlayerForm
     }
     Bitmap CaptureFrame(bool includeInk = true)
     {
+        if (CompareActive && comparePlayer != null && compareFile != null)
+            return CaptureCompareFrame();
         var temp=Path.Combine(Preferences.DataDirectory,"frame-"+Guid.NewGuid().ToString("N")+".png");Directory.CreateDirectory(Preferences.DataDirectory);
         try
         {
