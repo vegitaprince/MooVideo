@@ -151,6 +151,9 @@ sealed class TimeField:TextBox
 sealed class VideoSurface:Panel
 {
     public bool Empty=true; public string DropHint="";
+    internal string CompareSide="";
+    internal Rectangle? VisibleZone;
+    internal bool DropHover;
     internal bool Updating;
     internal string WelcomeText=>Updating?"업데이트 중":"MooVideo";
     internal int WelcomeTitleHeight {get{using var font=Theme.Font(25,FontStyle.Bold);return TextRenderer.MeasureText("MooVideo",font,Size.Empty,TextFormatFlags.SingleLine).Height+12;}}
@@ -159,7 +162,29 @@ sealed class VideoSurface:Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);if(!Empty)return;
-        var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;var x=Width/2;var y=Height/2-45;
+        var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
+        if(CompareSide.Length>0){
+            var zone=VisibleZone??ClientRectangle;
+            if(zone.Width<40||zone.Height<40)return;
+            var box=new Rectangle(zone.Left+16,zone.Top+54,Math.Max(20,zone.Width-32),Math.Max(20,zone.Height-148));
+            if(box.Width>36&&box.Height>36){
+                using var borderPen=new Pen(DropHover?Color.FromArgb(230,255,166,86):Theme.Line,DropHover?2f:1.5f){DashStyle=DashStyle.Dash};
+                g.DrawRoundedRectangle(borderPen,box,new Size(12,12));
+            }
+            int cx=zone.Left+zone.Width/2,cy=zone.Top+zone.Height/2-12;
+            var badge=new Rectangle(cx-22,cy-46,44,36);
+            using var badgeBg=new SolidBrush(DropHover?Color.FromArgb(64,255,146,66):Theme.Field);
+            g.FillRoundedRectangle(badgeBg,badge,new Size(9,9));
+            using var badgeFont=Theme.Font(14,FontStyle.Bold);
+            Theme.DrawText(g,CompareSide,badgeFont,DropHover?Color.FromArgb(255,255,182,108):Theme.Text,badge,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+            using var mainFont=Theme.Font(11,FontStyle.Bold);
+            using var subFont=Theme.Font(9);
+            string prompt=CompareSide=="A"?"A 영상을 여기에 드래그하세요":"B 비교 영상을 여기에 드래그하세요";
+            Theme.DrawText(g,prompt,mainFont,Theme.Text,new Rectangle(zone.Left+8,cy+2,Math.Max(20,zone.Width-16),28),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+            Theme.DrawText(g,"탐색기나 재생목록에서 파일을 끌어 놓으세요",subFont,Theme.Muted,new Rectangle(zone.Left+8,cy+30,Math.Max(20,zone.Width-16),24),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+            return;
+        }
+        var x=Width/2;var y=Height/2-45;
         using var pen=new Pen(Theme.Muted,2);g.DrawRoundedRectangle(pen,new Rectangle(x-34,y-48,68,48),new Size(11,11));
         using var b=new SolidBrush(Theme.Accent);g.FillPolygon(b,new[]{new Point(x-5,y-36),new Point(x-5,y-12),new Point(x+13,y-24)});
         using var f=Theme.Font(25,FontStyle.Bold);Theme.DrawText(g,WelcomeText,f,Theme.Text,new Rectangle(0,y+22,Width,WelcomeTitleHeight),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);

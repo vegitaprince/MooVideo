@@ -204,14 +204,101 @@ internal sealed class AbSliderHandle : Control
     }
 }
 
+internal sealed class CompareIntroCallout : Control
+{
+    int pointerX = 182;
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int PointerX
+    {
+        get => pointerX;
+        set { pointerX = value; Invalidate(); }
+    }
+
+    public event Action? Dismissed;
+
+    public CompareIntroCallout()
+    {
+        Size = new Size(364, 92);
+        BackColor = OverlayPanel.KeyColor;
+        Cursor = Cursors.Hand;
+        TabStop = false;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var p = base.CreateParams;
+            p.ExStyle |= 0x00080000;
+            return p;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Native.SetLayeredWindowAttributes(Handle, 0x010001, 255, 1);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        Dismissed?.Invoke();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(OverlayPanel.KeyColor);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+        int bodyH = Height - 10;
+        var card = new Rectangle(1, 1, Width - 3, bodyH - 2);
+        int tipX = Math.Clamp(pointerX, 18, Width - 18);
+
+        using var bg = new SolidBrush(Theme.Panel);
+        g.FillRoundedRectangle(bg, card, new Size(10, 10));
+
+        var arrow = new[]
+        {
+            new Point(tipX - 8, card.Bottom - 1),
+            new Point(tipX, Height - 2),
+            new Point(tipX + 8, card.Bottom - 1)
+        };
+        g.FillPolygon(bg, arrow);
+
+        using var border = new Pen(Color.FromArgb(235, 255, 166, 86), 1.5f);
+        g.DrawRoundedRectangle(border, card, new Size(10, 10));
+        g.DrawLine(border, tipX - 8, card.Bottom, tipX, Height - 2);
+        g.DrawLine(border, tipX, Height - 2, tipX + 8, card.Bottom);
+        using var patch = new Pen(Theme.Panel, 2f);
+        g.DrawLine(patch, tipX - 6, card.Bottom, tipX + 6, card.Bottom);
+
+        var badgeRect = new Rectangle(12, 22, 38, 38);
+        using var badgeBg = new SolidBrush(Color.FromArgb(52, 255, 146, 66));
+        g.FillRoundedRectangle(badgeBg, badgeRect, new Size(8, 8));
+        CompareIcons.DrawAb(g, badgeRect, Color.FromArgb(255, 255, 178, 102));
+
+        using var titleFont = Theme.Font(9.4f, FontStyle.Bold);
+        using var subFont = Theme.Font(8.2f);
+        Theme.DrawText(g, "동시 재생 · A | B 슬라이드 비교 기능 추가", titleFont, Theme.Text, new Rectangle(58, 9, Width - 68, 22));
+        Theme.DrawText(g, "버튼(V · B)을 누른 뒤 양쪽 화면에 영상을 드래그하세요", subFont, Theme.AccentInk, new Rectangle(58, 32, Width - 68, 20));
+        Theme.DrawText(g, "비교 중에는 한 곡 반복이 자동 적용되며 끄면 복원됩니다", subFont, Theme.Muted, new Rectangle(58, 53, Width - 68, 20));
+    }
+}
+
 public sealed partial class PlayerForm
 {
     readonly Panel videoStage = new() { BackColor = Theme.Line };
     readonly Panel videoHost = new() { BackColor = Theme.Bg };
     readonly Panel compareHost = new() { BackColor = Theme.Bg, Visible = false };
-    readonly VideoSurface compareSurface = new() { Empty = false };
+    readonly VideoSurface compareSurface = new() { Empty = true, CompareSide = "B" };
     readonly AbSliderHandle abSliderHandle = new();
     readonly OverlayPanel compareBar = new() { Visible = false };
+    readonly CompareIntroCallout compareIntro = new() { Visible = false };
 
     Label? compareNamesLabel;
     ToolButton? comparePickButton;
@@ -227,8 +314,11 @@ public sealed partial class PlayerForm
     CompareMode compareMode = CompareMode.None;
     double abSplit = 0.5;
     string compareAudio = "A";
+    string? savedRepeatBeforeCompare;
     Point? compareDown;
     DateTime lastCompareDriftSync = DateTime.MinValue;
+    DateTime compareIntroUntil = DateTime.MinValue;
+    bool compareEofHandled;
 
     internal bool CompareActive => compareMode != CompareMode.None;
 
@@ -238,6 +328,7 @@ public sealed partial class PlayerForm
         compareHost.Controls.Add(compareSurface);
         videoStage.Controls.Add(videoHost);
         videoStage.Controls.Add(compareHost);
+        compareIntro.Dismissed += DismissCompareIntro;
 
         compareSurface.MouseClick += (_, e) =>
         {
@@ -266,7 +357,10 @@ public sealed partial class PlayerForm
         compareSurface.AllowDrop = true;
         compareSurface.DragEnter += DragEnterFiles;
         compareSurface.DragOver += DragOverFiles;
+        compareSurface.DragLeave += (_, _) => ClearCompareDropHover();
         compareSurface.DragDrop += DropFiles;
+        video.DragLeave += (_, _) => ClearCompareDropHover();
+        DragLeave += (_, _) => ClearCompareDropHover();
 
         abSliderHandle.DraggedToScreenX += screenX =>
         {
@@ -310,6 +404,47 @@ public sealed partial class PlayerForm
         };
     }
 
+    internal void ClearCompareDropHover()
+    {
+        if (!video.DropHover && !compareSurface.DropHover) return;
+        video.DropHover = false;
+        compareSurface.DropHover = false;
+        video.Invalidate();
+        compareSurface.Invalidate();
+    }
+
+    void ShowCompareIntroIfNeeded(bool forceCheck = false)
+    {
+        if (!forceCheck && initialArgs.Contains("--ui-smoke")) return;
+        if (prefs.CompareIntroShown) return;
+        prefs.CompareIntroShown = true;
+        prefs.MagnifierIntroShown = true;
+        prefs.Save();
+        DismissMagnifierIntro();
+
+        dualPlayButton.Highlight = true;
+        dualPlayButton.HighlightPulse = 1f;
+        abCompareButton.Highlight = true;
+        abCompareButton.HighlightPulse = 1f;
+        dualPlayButton.Invalidate();
+        abCompareButton.Invalidate();
+
+        compareIntroUntil = DateTime.UtcNow.AddSeconds(14);
+        compareIntro.Visible = true;
+        LayoutPlayer();
+    }
+
+    void DismissCompareIntro()
+    {
+        if (!compareIntro.Visible && !dualPlayButton.Highlight && !abCompareButton.Highlight) return;
+        compareIntro.Visible = false;
+        compareIntroUntil = DateTime.MinValue;
+        dualPlayButton.Highlight = false;
+        abCompareButton.Highlight = false;
+        dualPlayButton.Invalidate();
+        abCompareButton.Invalidate();
+    }
+
     void EnsureComparePlayer()
     {
         if (comparePlayer != null) return;
@@ -318,6 +453,8 @@ public sealed partial class PlayerForm
         comparePlayer.Loaded += OnCompareLoaded;
         comparePlayer.Failed += msg =>
         {
+            compareSurface.Empty = true;
+            compareSurface.Invalidate();
             status.Text = "비교 영상(B) 재생 실패";
             Error(new Exception("비교 영상(B)을 재생할 수 없습니다.\n" + msg));
         };
@@ -327,15 +464,28 @@ public sealed partial class PlayerForm
     void OnCompareLoaded()
     {
         if (comparePlayer == null || player == null) return;
-        double durB = comparePlayer.Number("duration");
-        double targetPos = player.Number("time-pos");
-        if (durB > 0) targetPos = Math.Clamp(targetPos, 0, Math.Max(0, durB - 0.02));
-        if (targetPos > 0.02) comparePlayer.Seek(targetPos, false);
-        comparePlayer.Set("speed", player.Number("speed", 1));
-        comparePlayer.Set("pause", current != null && !player.Flag("pause") ? "no" : "yes");
-        comparePlayer.Set("panscan", player.Number("panscan", 0));
-        comparePlayer.Set("video-zoom", player.Number("video-zoom", 0));
-        comparePlayer.Set("video-unscaled", player.Get("video-unscaled") == "yes" ? "yes" : "no");
+        compareSurface.Empty = false;
+        compareSurface.Invalidate();
+        compareEofHandled = false;
+
+        if (current != null)
+        {
+            double durB = comparePlayer.Number("duration");
+            double targetPos = player.Number("time-pos");
+            if (durB > 0) targetPos = Math.Clamp(targetPos, 0, Math.Max(0, durB - 0.02));
+            if (targetPos > 0.02) comparePlayer.Seek(targetPos, false);
+            comparePlayer.Set("speed", player.Number("speed", 1));
+            comparePlayer.Set("pause", !player.Flag("pause") ? "no" : "yes");
+            comparePlayer.Set("panscan", player.Number("panscan", 0));
+            comparePlayer.Set("video-zoom", player.Number("video-zoom", 0));
+            comparePlayer.Set("video-unscaled", player.Get("video-unscaled") == "yes" ? "yes" : "no");
+        }
+        else
+        {
+            comparePlayer.Set("speed", 1);
+            comparePlayer.Set("pause", "no");
+        }
+
         SyncCompareVolume();
         UpdateCompareBarText();
     }
@@ -363,37 +513,6 @@ public sealed partial class PlayerForm
             status.Text = "편집 작업을 완료하거나 취소한 뒤 비교 기능을 사용해 주세요.";
             return;
         }
-
-        if (current == null)
-        {
-            using var d = new OpenFileDialog
-            {
-                Title = "비교할 두 영상 선택 (2개 선택 시 A·B 동시 열기)",
-                Multiselect = true,
-                Filter = "미디어 파일|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.mxf;*.m4v;*.ts;*.mpg;*.wmv;*.mp3;*.wav;*.flac|모든 파일|*.*"
-            };
-            if (d.ShowDialog(this) != DialogResult.OK || d.FileNames.Length == 0) return;
-            AddFiles(new[] { d.FileNames[0] }, true);
-            if (d.FileNames.Length >= 2)
-            {
-                StartCompare(targetMode, d.FileNames[1]);
-                return;
-            }
-        }
-
-        if (compareFile == null || !File.Exists(compareFile))
-        {
-            using var d = new OpenFileDialog
-            {
-                Title = targetMode == CompareMode.AbSlider ? "A | B 슬라이드로 비교할 두 번째 영상(B) 선택" : "동시에 재생할 두 번째 영상(B) 선택",
-                Multiselect = false,
-                Filter = "미디어 파일|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.mxf;*.m4v;*.ts;*.mpg;*.wmv;*.mp3;*.wav;*.flac|모든 파일|*.*"
-            };
-            if (d.ShowDialog(this) != DialogResult.OK) return;
-            StartCompare(targetMode, d.FileName);
-            return;
-        }
-
         SetCompareMode(targetMode);
     }
 
@@ -420,6 +539,9 @@ public sealed partial class PlayerForm
         EnsureComparePlayer();
         compareFile = Path.GetFullPath(file);
         compareInfo = null;
+        compareSurface.Empty = false;
+        compareEofHandled = false;
+        compareSurface.Invalidate();
         comparePlayer!.Command("loadfile", compareFile, "replace");
         UpdateCompareBarText();
 
@@ -492,7 +614,7 @@ public sealed partial class PlayerForm
 
     internal void SyncCompareNow()
     {
-        if (!CompareActive || player == null || comparePlayer == null || compareFile == null) return;
+        if (!CompareActive || player == null || comparePlayer == null || compareFile == null || current == null) return;
         double posA = player.Number("time-pos");
         double durB = comparePlayer.Number("duration");
         double target = durB > 0 ? Math.Clamp(posA, 0, Math.Max(0, durB - 0.02)) : Math.Max(0, posA);
@@ -502,12 +624,30 @@ public sealed partial class PlayerForm
         status.Text = $"A · B 위치 동기화 완료 ({Clock(posA)})";
     }
 
+    void ApplyRepeat(string mode, bool announce = false)
+    {
+        repeat = mode;
+        loop.Selected = repeat != "off";
+        loop.Invalidate();
+        string label = "반복: " + (repeat == "off" ? "끔" : repeat == "one" ? "한 곡" : "목록");
+        loop.AccessibleName = label;
+        tips.SetToolTip(loop, label);
+        if (announce) status.Text = label;
+    }
+
     internal void SetCompareMode(CompareMode mode)
     {
+        bool wasActive = CompareActive;
         if (mode != CompareMode.None)
         {
+            DismissCompareIntro();
             ClearAnnotations();
-            EnsureComparePlayer();
+            if (compareFile != null) EnsureComparePlayer();
+            if (!wasActive)
+            {
+                savedRepeatBeforeCompare = repeat;
+                ApplyRepeat("one");
+            }
         }
 
         compareMode = mode;
@@ -516,13 +656,26 @@ public sealed partial class PlayerForm
         dualPlayButton.Invalidate();
         abCompareButton.Invalidate();
 
+        video.CompareSide = mode == CompareMode.None ? "" : "A";
+        compareSurface.CompareSide = "B";
+        compareSurface.Empty = compareFile == null;
+        ClearCompareDropHover();
+
         if (mode == CompareMode.None)
         {
             comparePlayer?.Set("pause", "yes");
             if (compareAudio == "B" && player != null) player.Set("mute", "no");
+            if (wasActive && savedRepeatBeforeCompare != null)
+            {
+                ApplyRepeat(savedRepeatBeforeCompare);
+                savedRepeatBeforeCompare = null;
+            }
+            video.VisibleZone = null;
+            compareSurface.VisibleZone = null;
             compareHost.Visible = false;
             abSliderHandle.Visible = false;
             compareBar.Visible = false;
+            video.Invalidate();
             UpdateCompareBarText();
             LayoutPlayer();
             status.Text = "단일 영상 모드로 돌아왔습니다.";
@@ -530,13 +683,24 @@ public sealed partial class PlayerForm
         }
 
         SyncCompareVolume();
-        SyncCompareNow();
+        if (compareFile != null && current != null) SyncCompareNow();
+        video.Invalidate();
+        compareSurface.Invalidate();
         UpdateCompareBarText();
         LayoutPlayer();
 
-        status.Text = mode == CompareMode.SideBySide
-            ? "2개 영상 동시 재생 모드 · 재생·일시정지·탐색이 함께 동작합니다"
-            : "A | B 슬라이드 비교 모드 · 가운데 구분선을 좌우로 드래그하세요";
+        if (current == null || compareFile == null)
+        {
+            status.Text = mode == CompareMode.SideBySide
+                ? "동시 재생 켜짐 (한 곡 반복) · 비어 있는 영역에 영상 파일을 드래그해 놓으세요"
+                : "A | B 비교 켜짐 (한 곡 반복) · 왼쪽(A) 또는 오른쪽(B)에 영상 파일을 드래그해 놓으세요";
+        }
+        else
+        {
+            status.Text = mode == CompareMode.SideBySide
+                ? "2개 영상 동시 재생 모드 (한 곡 반복 자동 적용)"
+                : "A | B 슬라이드 비교 모드 (한 곡 반복 자동 적용) · 가운데 구분선을 드래그하세요";
+        }
     }
 
     internal void SetAbSplit(double ratio)
@@ -545,20 +709,33 @@ public sealed partial class PlayerForm
         LayoutCompare();
     }
 
+    internal int CurrentCompareSplitX()
+    {
+        int w = Math.Max(2, videoStage.Width);
+        return compareMode == CompareMode.AbSlider
+            ? Math.Clamp((int)Math.Round(w * abSplit), 2, Math.Max(2, w - 2))
+            : w / 2;
+    }
+
     void UpdateCompareBarText()
     {
         if (compareNamesLabel == null) return;
-        string nameA = current != null ? Path.GetFileName(current) : "없음";
-        string nameB = compareFile != null ? Path.GetFileName(compareFile) : "없음";
+        string nameA = current != null ? Path.GetFileName(current) : "드래그 대기";
+        string nameB = compareFile != null ? Path.GetFileName(compareFile) : "드래그 대기";
         compareNamesLabel.Text = $"A: {nameA}   |   B: {nameB}";
-        if (current != null && CompareActive)
+        if (CompareActive)
         {
             title.Text = $"[A] {nameA}   |   [B] {nameB}   ·   MooVideo";
             Text = title.Text;
         }
         else if (current != null)
         {
-            title.Text = $"{nameA}   ·   MooVideo";
+            title.Text = $"{Path.GetFileName(current)}   ·   MooVideo";
+            Text = title.Text;
+        }
+        else
+        {
+            title.Text = "MooVideo";
             Text = title.Text;
         }
     }
@@ -572,6 +749,8 @@ public sealed partial class PlayerForm
         {
             compareHost.Visible = false;
             abSliderHandle.Visible = false;
+            video.VisibleZone = null;
+            compareSurface.VisibleZone = null;
             videoHost.SetBounds(0, 0, w, h);
             video.SetBounds(0, 0, w, h);
         }
@@ -580,20 +759,28 @@ public sealed partial class PlayerForm
             abSliderHandle.Visible = false;
             int leftW = Math.Max(1, (w - 2) / 2);
             int rightW = Math.Max(1, w - 2 - leftW);
+            video.VisibleZone = null;
+            compareSurface.VisibleZone = null;
             videoHost.SetBounds(0, 0, leftW, h);
             video.SetBounds(0, 0, leftW, h);
             compareHost.SetBounds(leftW + 2, 0, rightW, h);
             compareSurface.SetBounds(0, 0, rightW, h);
             compareHost.Visible = true;
+            if (video.Empty) video.Invalidate();
+            if (compareSurface.Empty) compareSurface.Invalidate();
         }
         else
         {
             int splitX = Math.Clamp((int)Math.Round(w * abSplit), 2, Math.Max(2, w - 2));
+            video.VisibleZone = new Rectangle(0, 0, splitX, h);
+            compareSurface.VisibleZone = new Rectangle(splitX, 0, Math.Max(1, w - splitX), h);
             videoHost.SetBounds(0, 0, splitX, h);
             video.SetBounds(0, 0, w, h);
             compareHost.SetBounds(splitX, 0, Math.Max(1, w - splitX), h);
             compareSurface.SetBounds(-splitX, 0, w, h);
             compareHost.Visible = true;
+            if (video.Empty) video.Invalidate();
+            if (compareSurface.Empty) compareSurface.Invalidate();
 
             abSliderHandle.SetBounds(videoStage.Left + splitX - abSliderHandle.Width / 2, videoStage.Top, abSliderHandle.Width, h);
             abSliderHandle.Visible = true;
@@ -630,6 +817,22 @@ public sealed partial class PlayerForm
 
     void TickCompare()
     {
+        if (compareIntro.Visible)
+        {
+            if (DateTime.UtcNow >= compareIntroUntil)
+            {
+                DismissCompareIntro();
+            }
+            else
+            {
+                float pulse = (float)(0.5 + 0.5 * Math.Sin(Environment.TickCount64 / 190.0));
+                dualPlayButton.HighlightPulse = pulse;
+                abCompareButton.HighlightPulse = pulse;
+                dualPlayButton.Invalidate();
+                abCompareButton.Invalidate();
+            }
+        }
+
         if (comparePlayer == null) return;
         comparePlayer.Poll();
         if (compareSurface.IsHandleCreated)
@@ -637,7 +840,24 @@ public sealed partial class PlayerForm
             Native.EnumChildWindows(compareSurface.Handle, (h, _) => { Native.EnableWindow(h, false); return true; }, IntPtr.Zero);
         }
 
-        if (!CompareActive || player == null || current == null || compareFile == null) return;
+        if (!CompareActive || compareFile == null) return;
+
+        if (current == null)
+        {
+            if (!shuttle && comparePlayer.Flag("eof-reached") && !compareEofHandled)
+            {
+                compareEofHandled = true;
+                if (repeat == "one" || repeat == "all")
+                {
+                    comparePlayer.Seek(0);
+                    comparePlayer.Set("pause", "no");
+                    compareEofHandled = false;
+                }
+            }
+            return;
+        }
+
+        if (player == null) return;
 
         bool pausedA = player.Flag("pause");
         double posA = player.Number("time-pos");
@@ -674,7 +894,8 @@ public sealed partial class PlayerForm
             double durB = comparePlayer.Number("duration");
             double target = durB > 0 ? Math.Clamp(seconds, 0, Math.Max(0, durB - 0.02)) : Math.Max(0, seconds);
             comparePlayer.Seek(target, false);
-            if (playingA && (durB <= 0 || target < durB - 0.05))
+            compareEofHandled = false;
+            if ((playingA || current == null) && (durB <= 0 || target < durB - 0.05))
                 comparePlayer.Set("pause", "no");
         }
     }
@@ -691,6 +912,10 @@ public sealed partial class PlayerForm
             if (!CompareActive)
             {
                 comparePlayer.Set("mute", "yes");
+            }
+            else if (current == null)
+            {
+                comparePlayer.Set("mute", globalMute ? "yes" : "no");
             }
             else if (compareAudio == "A")
             {

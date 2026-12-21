@@ -41,7 +41,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         AutoScaleMode=AutoScaleMode.Dpi; FormBorderStyle=FormBorderStyle.None;MinimumSize=new(320,180);Size=new(1360,840);StartPosition=FormStartPosition.CenterScreen;KeyPreview=true;AllowDrop=true;
         var ico=Path.Combine(AppContext.BaseDirectory,"MooVideo.ico");if(File.Exists(ico))Icon=new Icon(ico);
         InitializeCompare();
-        Controls.Add(videoStage);Controls.Add(abSliderHandle);Controls.Add(topShade);Controls.Add(bottomShade);Controls.Add(compareBar); Controls.Add(side); Controls.Add(bottom); Controls.Add(header);Controls.Add(volumePopup);Controls.Add(magnifierIntro);
+        Controls.Add(videoStage);Controls.Add(abSliderHandle);Controls.Add(topShade);Controls.Add(bottomShade);Controls.Add(compareBar); Controls.Add(side); Controls.Add(bottom); Controls.Add(header);Controls.Add(volumePopup);Controls.Add(magnifierIntro);Controls.Add(compareIntro);
         magnifierIntro.Dismissed+=DismissMagnifierIntro;
         startupDefaults=Button("","기본 앱 설정",WindowsIntegration.OpenDefaultApps,true);
         Controls.Add(startupDefaults);
@@ -120,7 +120,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
             };
             timer.Start();
             bool smokeTest = initialArgs.Contains("--ui-smoke");
-            if (!smokeTest) ShowMagnifierIntroIfNeeded();
+            if (!smokeTest) { ShowCompareIntroIfNeeded(); if (!compareIntro.Visible) ShowMagnifierIntroIfNeeded(); }
             if (smokeTest && initialArgs.Contains("--current-changes"))
                 await RunCurrentChangesSmoke();
             else if (smokeTest && startupFiles.Length > 0)
@@ -141,7 +141,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         bottom.SetBounds(0,ClientSize.Height-bh,ClientSize.Width,bh);header.SetBounds(0,0,ClientSize.Width-sw,th);
         topShade.SetBounds(0,0,videoStage.Width,82);bottomShade.SetBounds(0,ClientSize.Height-bh-40,ClientSize.Width,bh+40);
         startupDefaults.SetBounds((videoStage.Width-160)/2,video.WelcomeButtonTop,160,38);
-        startupDefaults.Visible=video.Empty&&!playbackStarted&&!video.Updating;
+        startupDefaults.Visible=!CompareActive&&video.Empty&&!playbackStarted&&!video.Updating;
         startupDefaults.BringToFront();
         LayoutInk();inkCanvas.BringToFront();inkTools.BringToFront();
         abSliderHandle.BringToFront();
@@ -170,6 +170,14 @@ public sealed partial class PlayerForm:Form,IMessageFilter
             magnifierIntro.SetBounds(introX,introY,magnifierIntro.Width,magnifierIntro.Height);
             magnifierIntro.BringToFront();
         }
+        if(compareIntro.Visible){
+            int midX=bottom.Left+(dualPlayButton.Left+abCompareButton.Right)/2;
+            int introX=Math.Clamp(midX-compareIntro.Width/2,8,Math.Max(8,ClientSize.Width-compareIntro.Width-8));
+            int introY=Math.Max(8,bottom.Top+dualPlayButton.Top-compareIntro.Height-6);
+            compareIntro.PointerX=midX-introX;
+            compareIntro.SetBounds(introX,introY,compareIntro.Width,compareIntro.Height);
+            compareIntro.BringToFront();
+        }
         magnifier?.SyncToSurface();
     }
     void UpdateChromeVisibility(Point? pointer=null)
@@ -180,8 +188,9 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         if(onVolume||onButton)lastVolumeHover=now;
         if(volumePopup.Visible&&!volumeSlider.Dragging&&!onVolume&&!onButton&&now>volumeFeedbackUntil&&(now-lastVolumeHover).TotalMilliseconds>350)volumePopup.Visible=false;
         bool onCompareBar=compareBar.Visible&&compareBar.Bounds.Contains(p);
-        bool hold=seek.Dragging||magnifierIntro.Visible||onCompareBar||bottom.Visible&&bottom.Bounds.Contains(p)||sideOpen&&side.Visible&&side.Bounds.Contains(p)||volumePopup.Visible&&onVolume;
-        bool visible=magnifierIntro.Visible||(inside&&(!full||(now-lastPointerMove).TotalSeconds<2.2||hold));
+        bool introActive=magnifierIntro.Visible||compareIntro.Visible;
+        bool hold=seek.Dragging||introActive||onCompareBar||bottom.Visible&&bottom.Bounds.Contains(p)||sideOpen&&side.Visible&&side.Bounds.Contains(p)||volumePopup.Visible&&onVolume;
+        bool visible=introActive||(inside&&(!full||(now-lastPointerMove).TotalSeconds<2.2||hold));
         bottom.Visible=visible;header.Visible=visible&&!full;side.Visible=sideOpen&&(!full||visible);
         seekHit.Visible=visible;
         bottomShade.Visible=visible;topShade.Visible=visible&&!full;
@@ -212,6 +221,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         playbackStarted=true;startupDefaults.Visible=false;
         eofHandled=false;video.Empty=false;video.Invalidate();player?.Set("pause","no");player?.Set("speed",1);
         if(current!=null&&prefs.Positions.TryGetValue(current,out var p)&&p>3&&p<player!.Number("duration")-3)player.Seek(p);
+        SyncCompareVolume();
         if(CompareActive)SyncCompareNow();
         status.Text="재생 중";
         TrySizeFirstVideo();
@@ -259,11 +269,11 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         if(playNow&&accepted.Count>0)PlayFile(accepted[0]);else status.Text=$"{accepted.Count}개를 재생목록에 추가했습니다";
         if(sideMode=="playlist")BuildLibrary();
     }
-    void TogglePlay(){if(player==null)return;if(current==null){if(playlist.Count>0)PlayFile(playlist[0],false);else OpenFiles();return;}StopShuttle();if(player.Flag("pause"))ClearAnnotations();if(player.Flag("eof-reached")){player.Seek(0);player.Set("pause","no");if(CompareActive){comparePlayer?.Seek(0);comparePlayer?.Set("pause","no");}eofHandled=false;}else{bool nextPause=!player.Flag("pause");player.Set("pause",nextPause?"yes":"no");if(CompareActive)comparePlayer?.Set("pause",nextPause?"yes":"no");}}
+    void TogglePlay(){if(player==null)return;if(current==null){if(CompareActive){if(compareFile!=null&&comparePlayer!=null){if(comparePlayer.Flag("eof-reached")){comparePlayer.Seek(0);comparePlayer.Set("pause","no");compareEofHandled=false;}else{bool p=!comparePlayer.Flag("pause");comparePlayer.Set("pause",p?"yes":"no");}}else status.Text="비어 있는 A · B 영역에 영상 파일을 드래그해 놓으세요.";return;}if(playlist.Count>0)PlayFile(playlist[0],false);else OpenFiles();return;}StopShuttle();if(player.Flag("pause"))ClearAnnotations();if(player.Flag("eof-reached")){player.Seek(0);player.Set("pause","no");if(CompareActive){comparePlayer?.Seek(0);comparePlayer?.Set("pause","no");}eofHandled=false;}else{bool nextPause=!player.Flag("pause");player.Set("pause",nextPause?"yes":"no");if(CompareActive)comparePlayer?.Set("pause",nextPause?"yes":"no");}}
     void Next(int delta){if(playlist.Count==0||playlistBuilding)return;var next=index+delta;if(next<0)next=playlist.Count-1;if(next>=playlist.Count)next=0;PlayFile(playlist[next],false);}
     void Frame(int direction){if(current==null)return;StopShuttle();ClearAnnotations();player?.Set("pause","yes");player?.Command(direction>0?"frame-step":"frame-back-step");if(CompareActive){comparePlayer?.Set("pause","yes");comparePlayer?.Command(direction>0?"frame-step":"frame-back-step");}}
     void StopShuttle(){wheelTimer.Stop();shuttle=false;wheelBurst=0;player?.Set("speed",1);if(CompareActive)comparePlayer?.Set("speed",1);}
-    void CycleRepeat(){repeat=repeat=="off"?"one":repeat=="one"?"all":"off";loop.Selected=repeat!="off";loop.Invalidate();loop.AccessibleName="반복: "+(repeat=="off"?"끔":repeat=="one"?"한 곡":"목록");tips.SetToolTip(loop,"반복: "+(repeat=="off"?"끔":repeat=="one"?"한 곡":"목록"));status.Text="반복: "+(repeat=="off"?"끔":repeat=="one"?"한 곡":"목록");}
+    void CycleRepeat()=>ApplyRepeat(repeat=="off"?"one":repeat=="one"?"all":"off",true);
     void ShowSpeed(){var m=Menu();foreach(var rate in new[]{0.25,0.5,0.75,1,1.25,1.5,2,3,4}){var r=rate;m.Items.Add($"{r}×",null,(_,_)=>{StopShuttle();player?.Set("speed",r);if(CompareActive)comparePlayer?.Set("speed",r);});}m.Show(speed,new Point(0,-m.PreferredSize.Height));}
     new ContextMenuStrip Menu(){var m=new ContextMenuStrip{BackColor=Theme.Panel,ForeColor=Theme.Text,ShowImageMargin=false,Renderer=new DarkMenuRenderer(),Font=Theme.Font()};m.Closed+=(_,_)=>BeginInvoke(m.Dispose);return m;}
     void Maximize(){WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;}
@@ -319,12 +329,12 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         m.Show(Cursor.Position);
     }
     void ShowContext(){var m=Menu();m.Items.Add("파일 열기",null,(_,_)=>OpenFiles());m.Items.Add("재생 / 일시정지",null,(_,_)=>TogglePlay());m.Items.Add(new ToolStripSeparator());m.Items.Add(compareMode==CompareMode.SideBySide?"2개 영상 동시 재생 끄기":"2개 영상 동시 재생 · V",null,(_,_)=>ToggleDualPlay());m.Items.Add(compareMode==CompareMode.AbSlider?"A | B 슬라이드 비교 끄기":"A | B 슬라이드 비교 · B",null,(_,_)=>ToggleAbCompare());if(CompareActive){m.Items.Add("비교 영상(B) 변경…",null,(_,_)=>ChooseCompareFile());m.Items.Add("A ↔ B 영상 위치 바꾸기",null,(_,_)=>SwapCompareVideos());}m.Items.Add(new ToolStripSeparator());m.Items.Add("화면에 맞춤",null,(_,_)=>{player?.Set("video-unscaled","no");player?.Set("panscan",0);player?.Set("video-zoom",0);comparePlayer?.Set("video-unscaled","no");comparePlayer?.Set("panscan",0);comparePlayer?.Set("video-zoom",0);});m.Items.Add("화면 채우기",null,(_,_)=>{player?.Set("panscan",1);comparePlayer?.Set("panscan",1);});m.Items.Add(magnifierActive?"돋보기 끄기":"돋보기 켜기",null,(_,_)=>ToggleMagnifier());m.Items.Add("원본 크기로 창 조절",null,(_,_)=>OriginalWindowSize());m.Items.Add("항상 위",null,(_,_)=>TopMost=!TopMost);m.Items.Add("전체화면",null,(_,_)=>Fullscreen());m.Items.Add("파일 정보",null,(_,_)=>ToggleSide("info"));m.Items.Add(new ToolStripSeparator());m.Items.Add("영상 기본 앱 설정",null,(_,_)=>Safe(WindowsIntegration.OpenDefaultApps));m.Items.Add("업데이트 확인",null,(_,_)=>_=CheckForUpdates(true));m.Items.Add(new ToolStripSeparator());m.Items.Add("앱 종료",null,(_,_)=>Close());m.Show(Cursor.Position);}
-    void SetUpdatingDisplay(bool updating){video.Updating=updating;startupDefaults.Visible=video.Empty&&!playbackStarted&&!updating;video.Invalidate();}
+    void SetUpdatingDisplay(bool updating){video.Updating=updating;startupDefaults.Visible=!CompareActive&&video.Empty&&!playbackStarted&&!updating;video.Invalidate();}
     void OnKey(object? s,KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Escape && CancelInkColorPick()) { e.Handled = e.SuppressKeyPress = true; return; }
         if(ActiveControl is TextBoxBase||ActiveControl is NumericUpDown)return;
-        bool done=true;Safe(()=>{switch(e.KeyCode){case Keys.O:if(e.Control&&e.Shift)ChooseFolder();else if(e.Control)OpenFiles();else done=false;break;case Keys.Space:TogglePlay();break;case Keys.D:ToggleInk();break;case Keys.V:if(!e.Control&&!e.Alt)ToggleDualPlay();else done=false;break;case Keys.B:if(!e.Control&&!e.Alt)ToggleAbCompare();else done=false;break;case Keys.Z:if(e.Control&&inkMode)inkCanvas.Undo();else if(!e.Control&&!e.Alt)ToggleMagnifier();else done=false;break;case Keys.PageUp:Next(-1);break;case Keys.PageDown:Next(1);break;case Keys.Left:if(e.Control)Next(-1);else SeekBy(e.Shift?-10:-5);break;case Keys.Right:if(e.Control)Next(1);else SeekBy(e.Shift?10:5);break;case Keys.Up:ChangeVolume(e.Shift?10:5);break;case Keys.Down:ChangeVolume(e.Shift?-10:-5);break;case Keys.Oemcomma:Frame(-1);break;case Keys.OemPeriod:Frame(1);break;case Keys.M:player?.Command("cycle","mute");SyncCompareVolume();break;case Keys.F11:case Keys.F:Fullscreen();break;case Keys.D0:if(e.Control)OriginalWindowSize();else done=false;break;case Keys.Escape:if(magnifierIntro.Visible)DismissMagnifierIntro();else if(magnifierActive)SetMagnifier(false);else if(full)Fullscreen();else if(side.Visible)ToggleSide(sideMode);else if(CompareActive)SetCompareMode(CompareMode.None);break;case Keys.P:ToggleSide("playlist");break;case Keys.E:ToggleSide("edit");break;case Keys.I:ToggleSide("info");break;case Keys.S:Screenshot();break;case Keys.C:if(e.Control)CopyScreenshot();else done=false;break;case Keys.Home:SyncAllSeek(0);break;case Keys.OemOpenBrackets:markIn=position;status.Text="시작점 지정: "+Clock(position);break;case Keys.OemCloseBrackets:markOut=position;status.Text="끝점 지정: "+Clock(position);break;default:done=false;break;}});if(done){e.Handled=true;e.SuppressKeyPress=true;}
+        bool done=true;Safe(()=>{switch(e.KeyCode){case Keys.O:if(e.Control&&e.Shift)ChooseFolder();else if(e.Control)OpenFiles();else done=false;break;case Keys.Space:TogglePlay();break;case Keys.D:ToggleInk();break;case Keys.V:if(!e.Control&&!e.Alt)ToggleDualPlay();else done=false;break;case Keys.B:if(!e.Control&&!e.Alt)ToggleAbCompare();else done=false;break;case Keys.Z:if(e.Control&&inkMode)inkCanvas.Undo();else if(!e.Control&&!e.Alt)ToggleMagnifier();else done=false;break;case Keys.PageUp:Next(-1);break;case Keys.PageDown:Next(1);break;case Keys.Left:if(e.Control)Next(-1);else SeekBy(e.Shift?-10:-5);break;case Keys.Right:if(e.Control)Next(1);else SeekBy(e.Shift?10:5);break;case Keys.Up:ChangeVolume(e.Shift?10:5);break;case Keys.Down:ChangeVolume(e.Shift?-10:-5);break;case Keys.Oemcomma:Frame(-1);break;case Keys.OemPeriod:Frame(1);break;case Keys.M:player?.Command("cycle","mute");SyncCompareVolume();break;case Keys.F11:case Keys.F:Fullscreen();break;case Keys.D0:if(e.Control)OriginalWindowSize();else done=false;break;case Keys.Escape:if(compareIntro.Visible)DismissCompareIntro();else if(magnifierIntro.Visible)DismissMagnifierIntro();else if(magnifierActive)SetMagnifier(false);else if(full)Fullscreen();else if(side.Visible)ToggleSide(sideMode);else if(CompareActive)SetCompareMode(CompareMode.None);break;case Keys.P:ToggleSide("playlist");break;case Keys.E:ToggleSide("edit");break;case Keys.I:ToggleSide("info");break;case Keys.S:Screenshot();break;case Keys.C:if(e.Control)CopyScreenshot();else done=false;break;case Keys.Home:SyncAllSeek(0);break;case Keys.OemOpenBrackets:markIn=position;status.Text="시작점 지정: "+Clock(position);break;case Keys.OemCloseBrackets:markOut=position;status.Text="끝점 지정: "+Clock(position);break;default:done=false;break;}});if(done){e.Handled=true;e.SuppressKeyPress=true;}
     }
     void ChangeVolume(double d){if(player==null)return;var v=Math.Clamp(player.Number("volume")+d,0,100);player.Set("volume",v);player.Set("mute","no");SyncCompareVolume();UpdateControls();}
     void SeekBy(double seconds){if(current==null)return;StopShuttle();ClearAnnotations();double nextPos=Math.Max(0,position+seconds);player?.Seek(seconds,true);if(CompareActive&&comparePlayer!=null&&compareFile!=null){double durB=comparePlayer.Number("duration");comparePlayer.Seek(durB>0?Math.Clamp(nextPos,0,Math.Max(0,durB-0.02)):nextPos,false);}eofHandled=false;}
@@ -357,8 +367,8 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         wheelTimer.Stop();wheelTimer.Start();
     }
     void DragEnterFiles(object? s,DragEventArgs e){e.Effect=e.Data?.GetDataPresent(DataFormats.FileDrop)==true?DragDropEffects.Copy:DragDropEffects.None;}
-    void DragOverFiles(object? s,DragEventArgs e){DragEnterFiles(s,e);var p=PointToClient(new Point(e.X,e.Y));title.Text=CompareActive&&p.X>=videoStage.Width/2?"▶ 놓으면 비교 영상(B)으로 열기":p.Y<videoStage.Height/3?"＋ 놓으면 재생목록에 추가":"▶ 놓으면 즉시 재생";}
-    void DropFiles(object? s,DragEventArgs e){if(e.Data?.GetData(DataFormats.FileDrop) is string[] files&&files.Length>0){var p=PointToClient(new Point(e.X,e.Y));if(CompareActive&&files.Length>=2&&File.Exists(files[0])&&File.Exists(files[1])){AddFiles(new[]{files[0]},true);LoadCompareFile(files[1]);}else if(CompareActive&&files.Length==1&&File.Exists(files[0])&&p.X>=videoStage.Width/2){LoadCompareFile(files[0]);status.Text="비교 영상(B) 변경: "+Path.GetFileName(files[0]);}else AddFiles(files,p.Y>=videoStage.Height/3);UpdateCompareBarText();if(!CompareActive)title.Text=current==null?"MooVideo":Path.GetFileName(current)+"   ·   MooVideo";}}
+    void DragOverFiles(object? s,DragEventArgs e){DragEnterFiles(s,e);if(CompareActive){var sp=videoStage.PointToClient(new Point(e.X,e.Y));bool rightSide=sp.X>=CurrentCompareSplitX();if(video.DropHover==rightSide||compareSurface.DropHover!=rightSide){video.DropHover=!rightSide;compareSurface.DropHover=rightSide;video.Invalidate();compareSurface.Invalidate();}title.Text=rightSide?"▶ 놓으면 오른쪽(B) 비교 영상으로 열기":"▶ 놓으면 왼쪽(A) 영상으로 열기";return;}var p=PointToClient(new Point(e.X,e.Y));title.Text=p.Y<videoStage.Height/3?"＋ 놓으면 재생목록에 추가":"▶ 놓으면 즉시 재생";}
+    void DropFiles(object? s,DragEventArgs e){ClearCompareDropHover();if(e.Data?.GetData(DataFormats.FileDrop) is string[] files&&files.Length>0){if(CompareActive){var expanded=new List<string>();foreach(var f in files){if(Directory.Exists(f))expanded.AddRange(Directory.EnumerateFiles(f).Where(x=>MediaTools.Extensions.Contains(Path.GetExtension(x))).Order(StringComparer.OrdinalIgnoreCase));else if(File.Exists(f))expanded.Add(Path.GetFullPath(f));}if(expanded.Count>=2){AddFiles(new[]{expanded[0]},true);LoadCompareFile(expanded[1]);}else if(expanded.Count==1){var sp=videoStage.PointToClient(new Point(e.X,e.Y));if(sp.X>=CurrentCompareSplitX()){LoadCompareFile(expanded[0]);status.Text="비교 영상(B) 열림: "+Path.GetFileName(expanded[0]);}else AddFiles(new[]{expanded[0]},true);}UpdateCompareBarText();return;}var p=PointToClient(new Point(e.X,e.Y));AddFiles(files,p.Y>=videoStage.Height/3);title.Text=current==null?"MooVideo":Path.GetFileName(current)+"   ·   MooVideo";}}
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);if(m.Msg==0x84&&!full&&WindowState==FormWindowState.Normal){var pt=PointToClient(new Point((short)((long)m.LParam&0xffff),(short)(((long)m.LParam>>16)&0xffff)));int edge=10;bool l=pt.X<edge,r=pt.X>=Width-edge,t=pt.Y<edge,b=pt.Y>=Height-edge;m.Result=(IntPtr)(t&&l?13:t&&r?14:b&&l?16:b&&r?17:l?10:r?11:t?12:b?15:(int)m.Result);}

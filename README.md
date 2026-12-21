@@ -1,10 +1,16 @@
-# MooVideo 0.9.0
+# MooVideo 0.9.1
 
 MooView 이미지 뷰어의 간결한 버튼과 하단 조작부를 바탕으로 만든 Windows 동영상 뷰어입니다.
 
-[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.9.0/MooVideo-0.9.0-win-x64.zip)
+[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.9.1/MooVideo-0.9.1-win-x64.zip)
 
 ZIP 전체를 풀고 `App/MooVideo.exe`를 실행하세요.
+
+## 0.9.1 변경 사항
+
+- **드래그 앤 드롭 기반 비교 화면**: 동시 재생(`V`) 또는 `A | B` 슬라이드 비교(`B`) 버튼을 누르면 파일 열기 창 없이 즉시 비교 분할 화면이 열리며, 원하는 쪽(`A` 또는 `B`)에 영상 파일을 드래그해 놓아 바로 열 수 있습니다(재생목록이나 탐색기 패널에서 끌어 놓기도 지원).
+- **비교 시 한 곡 반복 자동 적용·복원**: 동시 재생 또는 `A | B` 비교 기능이 켜지면 자동으로 **한 곡 반복** 모드가 적용되며, 기능을 끄면 원래 설정해 두었던 반복 모드로 자동 복원됩니다.
+- **업데이트 후 최초 1회 기능 안내 및 강조**: 업데이트 후 처음 실행할 때 한 번만 동시 재생 · `A | B` 슬라이드 비교 버튼 강조 표시와 안내 말풍선을 보여줍니다.
 
 ## 0.9.0 변경 사항
 
