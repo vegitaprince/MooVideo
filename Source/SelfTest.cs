@@ -149,6 +149,17 @@ public sealed partial class PlayerForm
             ToggleSide("edit");var keyWait=Stopwatch.StartNew();while(keyframes.Count==0&&keyWait.Elapsed.TotalSeconds<8)await Task.Delay(100);Check(operation!=null&&keyframes.Count>0,"editor keyframes");
             Size=MinimumSize;LayoutPlayer();Check(!rightButtons.Any(r=>leftButtons.Where(l=>l.Visible).Any(l=>r.Bounds.IntersectsWith(l.Bounds))),"minimum width controls do not overlap");Check(exportButton!=null&&exportButton.Parent is Panel footer&&footer.Bottom<=side.Height&&footer.Top>=0,"editor save control visible at minimum size");
             var sideClose=side.Controls.OfType<ToolButton>().First(c=>Equals(c.Tag,"sideClose"));Check(sideClose.Left>=0&&sideClose.Right<=side.Width-8,"sidebar close button fits at minimum size");
+            Check(header.Width==ClientSize.Width&&headerClose.Right<=ClientSize.Width&&side.Top==header.Height,"app close button stays at top-right corner while edit panel is open");
+            Check(sideClose.Glyph=="\uE76C","sidebar collapse button is visually distinct from app close");
+            using(var pipeServer=new SingleInstance()){
+                var testPipe="MooVideo_SmokePipe_"+Guid.NewGuid().ToString("N");
+                var tcs=new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                pipeServer.StartListening(args=>tcs.TrySetResult(args),testPipe);
+                var expectedFile=Path.Combine(resultDir,"test 영상 with spaces.mp4");
+                var sent=SingleInstance.TryForward(testPipe,new[]{expectedFile});
+                var received=await Task.WhenAny(tcs.Task,Task.Delay(1500))==tcs.Task?await tcs.Task:Array.Empty<string>();
+                Check(sent&&received.Length==1&&received[0]==expectedFile,"single-instance pipe forwards launch files to existing window");
+            }
             UpdateChromeVisibility(new Point(40,100));Check(header.Visible&&header.Top==0&&video.Top==0&&video.Height==ClientSize.Height&&bottom.Bottom==ClientSize.Height,"controls overlay video");
             ShowVolumeFlyout();Check(volumePopup.Visible&&volumePopup.Bottom>bottom.Top,"vertical volume slider opens above button");volumePopup.Visible=false;
             UpdateChromeVisibility(new Point(-1,-1));Check(!header.Visible,"title row hides outside viewer");Size=new Size(1360,840);LayoutPlayer();ToggleSide("edit");

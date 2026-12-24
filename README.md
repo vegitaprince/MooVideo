@@ -1,10 +1,15 @@
-# MooVideo 0.9.1
+# MooVideo 0.9.2
 
 MooView 이미지 뷰어의 간결한 버튼과 하단 조작부를 바탕으로 만든 Windows 동영상 뷰어입니다.
 
-[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.9.1/MooVideo-0.9.1-win-x64.zip)
+[Windows x64 포터블 ZIP 다운로드](https://github.com/vegitaprince/MooVideo/releases/download/v0.9.2/MooVideo-0.9.2-win-x64.zip)
 
 ZIP 전체를 풀고 `App/MooVideo.exe`를 실행하세요.
+
+## 0.9.2 변경 사항
+
+- 단일 인스턴스(Single-Instance) 동작을 적용해 이미 `MooVideo`가 실행 중일 때 새 영상 파일을 열어도 뒤에 플레이어 창이 중복으로 쌓이지 않고 기존 창에서 바로 열리도록 수정했습니다.
+- 영상 편집 등 오른쪽 패널이 열려 있을 때도 앱 닫기(`✕`) 버튼이 항상 창 맨 오른쪽 위에 유지되며, 패널 접기 버튼(`▸`)과 구분되어 편집 후 창을 닫을 때 앱이 깔끔하게 종료됩니다.
 
 ## 0.9.1 변경 사항
 

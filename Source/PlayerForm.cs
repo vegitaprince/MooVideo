@@ -13,7 +13,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     readonly SeekHitTarget seekHit;
     readonly System.Windows.Forms.Timer timer=new(){Interval=50},wheelTimer=new(){Interval=240};
     readonly List<ToolButton> leftButtons=new(),rightButtons=new();
-    readonly ToolButton play,volume,speed,windowSize,loop,magnifierButton,dualPlayButton,abCompareButton,playlistButton,folderButton,editButton,screenshotSaveButton,screenshotCopyButton;
+    readonly ToolButton play,volume,speed,windowSize,loop,magnifierButton,dualPlayButton,abCompareButton,playlistButton,folderButton,editButton,screenshotSaveButton,screenshotCopyButton,headerClose;
     readonly GradientShade topShade=new(true),bottomShade=new(false);
     readonly List<ResizeEdge> edges=new();
     MagnifierOverlay? magnifier;
@@ -30,11 +30,12 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     Rectangle restoreBounds; FormWindowState restoreState; CancellationTokenSource? probeToken; string sideMode="";
     readonly string[] initialArgs;
     readonly string[] startupFiles;
+    readonly SingleInstance? singleInstance;
     bool checkAfterStartupFile;
     bool closing;
-    public PlayerForm(string[] args)
+    public PlayerForm(string[] args, SingleInstance? instance = null)
     {
-        initialArgs=args; Text="MooVideo";Name="MooVideo";BackColor=Theme.Bg;ForeColor=Theme.Text;Font=Theme.Font();
+        initialArgs=args; singleInstance=instance; Text="MooVideo";Name="MooVideo";BackColor=Theme.Bg;ForeColor=Theme.Text;Font=Theme.Font();
         startupFiles = args.Where(File.Exists).ToArray();
         video.Empty = startupFiles.Length == 0;
         checkAfterStartupFile = startupFiles.Length > 0 && !args.Contains("--ui-smoke");
@@ -47,8 +48,9 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         Controls.Add(startupDefaults);
         foreach(var hit in new[]{10,11,12,15,13,14,16,17}){var edge=new ResizeEdge(this,hit);edges.Add(edge);Controls.Add(edge);}
         title.AutoEllipsis=true; header.Controls.Add(title);
-        var min=Button("\uE921","최소화",()=>WindowState=FormWindowState.Minimized);var max=Button("\uE922","최대화 / 복원",Maximize);var close=Button("\uE8BB","닫기",Close);
+        var min=Button("\uE921","최소화",()=>WindowState=FormWindowState.Minimized);var max=Button("\uE922","최대화 / 복원",Maximize);var close=Button("\uE8BB","닫기",Close);headerClose=close;
         header.Controls.AddRange(new Control[]{min,max,close});
+        header.Paint+=(_,e)=>{if(sideOpen&&!full&&header.Width>340){using var b=new SolidBrush(Theme.Panel);e.Graphics.FillRectangle(b,header.Width-340,0,340,header.Height);}};
         header.Resize+=(_,_)=>{title.SetBounds(18,4,Math.Max(20,header.Width-166),36);min.SetBounds(header.Width-132,4,36,36);max.SetBounds(header.Width-88,4,36,36);close.SetBounds(header.Width-44,4,36,36);};
         header.MouseDown+=(_,e)=>{if(e.Button==MouseButtons.Left){Native.ReleaseCapture();Native.SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero);}};
         title.MouseDown+=(_,e)=>{if(e.Button==MouseButtons.Left){Native.ReleaseCapture();Native.SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero);}};
@@ -120,6 +122,7 @@ public sealed partial class PlayerForm:Form,IMessageFilter
             };
             timer.Start();
             bool smokeTest = initialArgs.Contains("--ui-smoke");
+            if (!smokeTest) singleInstance?.StartListening(incoming => { if (!closing && IsHandleCreated) BeginInvoke(() => HandleExternalOpen(incoming)); });
             if (!smokeTest) { ShowCompareIntroIfNeeded(); if (!compareIntro.Visible) ShowMagnifierIntroIfNeeded(); }
             if (smokeTest && initialArgs.Contains("--current-changes"))
                 await RunCurrentChangesSmoke();
@@ -137,8 +140,9 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     {
         bool compact=ClientSize.Width<1140;int bh=compact?112:88,th=44;int sw=sideOpen&&!full?340:0;videoStage.SetBounds(0,0,ClientSize.Width-sw,ClientSize.Height);
         LayoutCompare();
-        side.SetBounds(full?ClientSize.Width-340:ClientSize.Width-sw,0,full?340:sw,ClientSize.Height-bh);
-        bottom.SetBounds(0,ClientSize.Height-bh,ClientSize.Width,bh);header.SetBounds(0,0,ClientSize.Width-sw,th);
+        int sideTop=full?0:th;
+        side.SetBounds(full?ClientSize.Width-340:ClientSize.Width-sw,sideTop,full?340:sw,Math.Max(0,ClientSize.Height-bh-sideTop));
+        bottom.SetBounds(0,ClientSize.Height-bh,ClientSize.Width,bh);header.SetBounds(0,0,ClientSize.Width,th);header.Invalidate();
         topShade.SetBounds(0,0,videoStage.Width,82);bottomShade.SetBounds(0,ClientSize.Height-bh-40,ClientSize.Width,bh+40);
         startupDefaults.SetBounds((videoStage.Width-160)/2,video.WelcomeButtonTop,160,38);
         startupDefaults.Visible=!CompareActive&&video.Empty&&!playbackStarted&&!video.Updating;
@@ -188,8 +192,9 @@ public sealed partial class PlayerForm:Form,IMessageFilter
         if(onVolume||onButton)lastVolumeHover=now;
         if(volumePopup.Visible&&!volumeSlider.Dragging&&!onVolume&&!onButton&&now>volumeFeedbackUntil&&(now-lastVolumeHover).TotalMilliseconds>350)volumePopup.Visible=false;
         bool onCompareBar=compareBar.Visible&&compareBar.Bounds.Contains(p);
+        bool onHeader=header.Visible&&header.Bounds.Contains(p);
         bool introActive=magnifierIntro.Visible||compareIntro.Visible;
-        bool hold=seek.Dragging||introActive||onCompareBar||bottom.Visible&&bottom.Bounds.Contains(p)||sideOpen&&side.Visible&&side.Bounds.Contains(p)||volumePopup.Visible&&onVolume;
+        bool hold=seek.Dragging||introActive||onCompareBar||onHeader||bottom.Visible&&bottom.Bounds.Contains(p)||sideOpen&&side.Visible&&side.Bounds.Contains(p)||volumePopup.Visible&&onVolume;
         bool visible=introActive||(inside&&(!full||(now-lastPointerMove).TotalSeconds<2.2||hold));
         bottom.Visible=visible;header.Visible=visible&&!full;side.Visible=sideOpen&&(!full||visible);
         seekHit.Visible=visible;
@@ -373,10 +378,21 @@ public sealed partial class PlayerForm:Form,IMessageFilter
     {
         base.WndProc(ref m);if(m.Msg==0x84&&!full&&WindowState==FormWindowState.Normal){var pt=PointToClient(new Point((short)((long)m.LParam&0xffff),(short)(((long)m.LParam>>16)&0xffff)));int edge=10;bool l=pt.X<edge,r=pt.X>=Width-edge,t=pt.Y<edge,b=pt.Y>=Height-edge;m.Result=(IntPtr)(t&&l?13:t&&r?14:b&&l?16:b&&r?17:l?10:r?11:t?12:b?15:(int)m.Result);}
     }
+    void HandleExternalOpen(string[] incoming)
+    {
+        if(closing)return;
+        if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        if(!TopMost){TopMost=true;TopMost=false;}
+        Activate();BringToFront();Native.SetForegroundWindow(Handle);
+        var files=incoming.Where(File.Exists).ToArray();
+        if(files.Length==0)return;
+        if(exportBusy){status.Text="진행 중인 편집 작업을 완료하거나 취소한 뒤 다른 영상을 열어 주세요.";return;}
+        AddFiles(files,true);
+    }
     void OnClosing(object? sender,FormClosingEventArgs e)
     {
         if(exportBusy){MessageBox.Show(this,"작업을 취소하거나 완료한 뒤 닫아 주세요.","MooVideo");e.Cancel=true;return;}
-        closing=true;Remember();prefs.Save();timer.Stop();wheelTimer.Stop();probeToken?.Cancel();CancelUpdate();libraryToken?.Cancel();keyToken?.Cancel();Application.RemoveMessageFilter(this);magnifier?.CloseOverlay();magnifier?.Dispose();magnifier=null;DisposeCompare();player?.Dispose();player=null;
+        closing=true;singleInstance?.Stop();if(updatePrompt!=null&&!updatePrompt.IsDisposed){try{updatePrompt.Close();}catch{}}Remember();prefs.Save();timer.Stop();wheelTimer.Stop();probeToken?.Cancel();CancelUpdate();libraryToken?.Cancel();keyToken?.Cancel();Application.RemoveMessageFilter(this);magnifier?.CloseOverlay();magnifier?.Dispose();magnifier=null;DisposeCompare();player?.Dispose();player=null;
         timer.Dispose();wheelTimer.Dispose();tips.Dispose();
     }
 }

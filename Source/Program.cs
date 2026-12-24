@@ -10,7 +10,10 @@ static class Program
         Application.ThreadException += (_, e) => MessageBox.Show(e.Exception.Message, "MooVideo", MessageBoxButtons.OK, MessageBoxIcon.Error);
         var smoke=Array.IndexOf(args,"--ui-smoke");if(smoke>=0&&smoke+1<args.Length)Environment.SetEnvironmentVariable("MOOVIDEO_DATA_DIR",Path.Combine(args[smoke+1],"profile"));
         if (smoke < 0) WindowsIntegration.RefreshTypeNames();
-        Application.Run(new PlayerForm(args));
+        bool bypassSingle = args.Contains("--ui-smoke") || args.Contains("--new-window");
+        using var instance = bypassSingle ? null : SingleInstance.TryAcquireOrForward(args);
+        if (!bypassSingle && instance == null) return;
+        Application.Run(new PlayerForm(args, instance));
     }
 }
 public sealed class Preferences
